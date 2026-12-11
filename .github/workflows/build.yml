@@ -26,4 +26,6 @@ jobs:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
       - name: Build and test
-        run: mvn -B clean install -Dandroid.jar=$ANDROID_HOME/platforms/android-36/android.jar
+        # Ojo: la propiedad del pom es android.jar.path (con .path); sin eso,
+        # en Linux el fallback apunta a una ruta Windows inexistente.
+        run: mvn -B clean install -Dandroid.jar.path=$ANDROID_HOME/platforms/android-36/android.jar

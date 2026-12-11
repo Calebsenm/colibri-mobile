@@ -13,7 +13,7 @@
     <description>Backend de renderizado Android: switch exhaustivo Component -&gt; View, host con recomposicion y navegacion.</description>
 
     <properties>
-        <!-- Ruta por defecto (Windows). Puedes sobreescribir: mvn -Dandroid.jar=C:/.../android.jar -->
+        <!-- Ruta por defecto (Windows). Sobreescribir: mvn -Dandroid.jar.path=C:/.../android.jar -->
         <android.jar.path>${env.LOCALAPPDATA}/Android/Sdk/platforms/android-36/android.jar</android.jar.path>
     </properties>
 
