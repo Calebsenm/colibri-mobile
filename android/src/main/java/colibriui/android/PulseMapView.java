@@ -155,6 +155,7 @@ final class PulseMapView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (!isEnabled()) return super.onTouchEvent(event);
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
             float w = getWidth(), h = getHeight();
             float density = getResources().getDisplayMetrics().density;

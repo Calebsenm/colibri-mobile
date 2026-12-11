@@ -24,6 +24,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.RadioButton;
+import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Spinner;
@@ -83,10 +84,14 @@ import colibriui.core.nodes.containers.ItemNode;
 import colibriui.core.nodes.containers.LazyListNode;
 import colibriui.core.nodes.containers.ListNode;
 import colibriui.core.nodes.containers.ScreenNode;
+import colibriui.core.nodes.LongPressNode;
+import colibriui.core.nodes.containers.ScrollHorizontalNode;
 import colibriui.core.nodes.containers.ScrollNode;
 import colibriui.core.nodes.containers.SectionNode;
 import colibriui.core.nodes.containers.Tab;
 import colibriui.core.nodes.containers.TabsNode;
+import colibriui.core.nodes.DisabledNode;
+import colibriui.core.nodes.feedback.DialogNode;
 import colibriui.core.nodes.feedback.LoadingNode;
 import colibriui.core.nodes.feedback.ProgressBarNode;
 import colibriui.core.nodes.feedback.BarChartNode;
@@ -116,7 +121,9 @@ import colibriui.core.nodes.input.SliderNode;
 import colibriui.core.nodes.input.TextAreaNode;
 import colibriui.core.nodes.input.TimePickerNode;
 import colibriui.core.nodes.input.ToggleNode;
+import colibriui.core.nodes.layout.AlignNode;
 import colibriui.core.nodes.layout.CenterNode;
+import colibriui.core.nodes.layout.PositionedNode;
 import colibriui.core.nodes.layout.ColumnNode;
 import colibriui.core.nodes.layout.DividerNode;
 import colibriui.core.nodes.layout.ExpandedNode;
@@ -131,6 +138,7 @@ import colibriui.core.nodes.media.MapNode;
 import colibriui.core.nodes.media.IconNode;
 import colibriui.core.nodes.media.ImageRoundedNode;
 import colibriui.core.nodes.media.VideoThumbnailNode;
+import colibriui.core.nodes.media.ImageFit;
 import colibriui.core.nodes.media.ImageNode;
 import colibriui.core.nodes.media.SvgNode;
 import colibriui.core.nodes.media.VideoNode;
@@ -250,6 +258,16 @@ public final class AndroidRenderer {
                 if (action != null) inner.setOnClickListener(v -> action.run());
                 yield inner;
             }
+            case LongPressNode(Component child, Runnable action) -> {
+                View inner = render(child);
+                if (action != null) inner.setOnLongClickListener(v -> { action.run(); return true; });
+                yield inner;
+            }
+            case DisabledNode(Component child, boolean isDisabled) -> {
+                View inner = render(child);
+                applyDisabled(inner, isDisabled);
+                yield inner;
+            }
             case ContentDescriptionNode(Component child, String label) -> {
                 View inner = render(child);
                 inner.setContentDescription(label);
@@ -262,13 +280,7 @@ public final class AndroidRenderer {
             }
             case RippleNode(Component child, Color color) -> {
                 View inner = render(child);
-                if (android.os.Build.VERSION.SDK_INT >= 23) {
-                    int argb = color != null ? color.toArgb() : (Colors.INDIGO.toArgb() & 0x33FFFFFF);
-                    android.content.res.ColorStateList rippleColor =
-                        android.content.res.ColorStateList.valueOf(argb);
-                    inner.setForeground(new android.graphics.drawable.RippleDrawable(rippleColor, null, null));
-                    inner.setClickable(true);
-                }
+                applyRipple(inner, color);
                 yield inner;
             }
             case AnimatedVisibilityNode(boolean visible, Component child) -> {
@@ -302,8 +314,81 @@ public final class AndroidRenderer {
             case StackNode(List<Component> children) -> {
                 FrameLayout f = new FrameLayout(ctx);
                 f.setClipChildren(false);
-                for (Component child : children) f.addView(render(child));
+                for (Component child : children) {
+                    // Positioned se busca desenvuelto wrappers decoradores
+                    // (style/padding/onClick/longPress/disabled/animaciones):
+                    // Positioned(...).onClick(...) ancla igual que pelado.
+                    Component cursor = child;
+                    java.util.ArrayList<Component> wrappers = new java.util.ArrayList<>();
+                    while (true) {
+                        if (cursor instanceof StyledNode sn) { wrappers.add(sn); cursor = sn.child(); }
+                        else if (cursor instanceof ClickableNode cn) { wrappers.add(cn); cursor = cn.child(); }
+                        else if (cursor instanceof LongPressNode lp) { wrappers.add(lp); cursor = lp.child(); }
+                        else if (cursor instanceof DisabledNode dn) { wrappers.add(dn); cursor = dn.child(); }
+                        else if (cursor instanceof AnimNode an) { wrappers.add(an); cursor = an.child(); }
+                        else if (cursor instanceof ContentDescriptionNode cd) { wrappers.add(cd); cursor = cd.child(); }
+                        else if (cursor instanceof RippleNode rn) { wrappers.add(rn); cursor = rn.child(); }
+                        else break;
+                    }
+                    if (cursor instanceof PositionedNode pn) {
+                        View v = render(pn.child());
+                        for (int i = wrappers.size() - 1; i >= 0; i--) applyWrapper(wrappers.get(i), v);
+                        // Tamano/margenes propios del hijo (tras wrappers) como base;
+                        // los margenes del ancla se SUMAN a los del hijo.
+                        int baseW = ViewGroup.LayoutParams.WRAP_CONTENT;
+                        int baseH = ViewGroup.LayoutParams.WRAP_CONTENT;
+                        int mL = 0, mT = 0, mR = 0, mB = 0;
+                        if (v.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
+                            baseW = mlp.width; baseH = mlp.height;
+                            mL = mlp.leftMargin; mT = mlp.topMargin;
+                            mR = mlp.rightMargin; mB = mlp.bottomMargin;
+                        }
+                        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(baseW, baseH);
+                        int gravity = 0;
+                        if (pn.left() != null && pn.right() != null) {
+                            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                            lp.leftMargin = mL + dp(pn.left()); lp.rightMargin = mR + dp(pn.right());
+                            gravity |= Gravity.START;
+                        } else if (pn.right() != null) {
+                            gravity |= Gravity.END;
+                            lp.leftMargin = mL; lp.rightMargin = mR + dp(pn.right());
+                        } else {
+                            gravity |= Gravity.START;
+                            lp.leftMargin = mL + (pn.left() != null ? dp(pn.left()) : 0);
+                            lp.rightMargin = mR;
+                        }
+                        if (pn.top() != null && pn.bottom() != null) {
+                            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                            lp.topMargin = mT + dp(pn.top()); lp.bottomMargin = mB + dp(pn.bottom());
+                            gravity |= Gravity.TOP;
+                        } else if (pn.bottom() != null) {
+                            gravity |= Gravity.BOTTOM;
+                            lp.topMargin = mT; lp.bottomMargin = mB + dp(pn.bottom());
+                        } else {
+                            gravity |= Gravity.TOP;
+                            lp.topMargin = mT + (pn.top() != null ? dp(pn.top()) : 0);
+                            lp.bottomMargin = mB;
+                        }
+                        lp.gravity = gravity;
+                        f.addView(v, lp);
+                    } else {
+                        f.addView(render(child));
+                    }
+                }
                 yield f;
+            }
+            case AlignNode(Component alignChild, double alignX, double alignY,
+                          Double widthFactor, Double heightFactor) -> {
+                AlignLayout al = new AlignLayout(ctx, alignX, alignY, widthFactor, heightFactor);
+                al.setClipChildren(false);
+                // Sin LayoutParams explicitos: se conserva el del hijo (tamano/margenes).
+                al.addView(render(alignChild));
+                yield al;
+            }
+            case PositionedNode(Component posChild, Double posLeft, Double posTop,
+                               Double posRight, Double posBottom) -> {
+                // Fuera de un Stack los anclajes no aplican: se renderiza el hijo.
+                yield render(posChild);
             }
             case WrapNode(List<Component> children) -> {
                 // Flujo real: filas que saltan de linea al llegar al ancho (FlowLayout).
@@ -465,21 +550,53 @@ public final class AndroidRenderer {
             // ============ CONTENEDORES ============
             case ScreenNode(Component header, Component body) -> {
                 LinearLayout l = vertical();
-                l.addView(render(header));
+                View headerView = render(header);
+                // Elevacion de AppBar: la cabecera se compone siempre por
+                // encima del scroll (sin esto, durante flings el contenido
+                // elevado puede taparla y "desaparece" a ratos).
+                headerView.setElevation(dp(4));
+                l.addView(headerView);
                 View b = render(body);
                 b.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
                 l.addView(b);
                 yield l;
             }
-            case HeaderNode(String title) -> {
-                Toolbar tb = new Toolbar(ctx);
-                tb.setTitle(title);
-                tb.setBackgroundColor(Colors.INDIGO.toArgb());
-                tb.setTitleTextColor(android.graphics.Color.WHITE);
-                // Sin listener propio: el inset superior lo aplica AndroidHost
-                // al contenedor raiz (safe area unica para todo el contenido).
-                yield tb;
+            case HeaderNode(String title, Component leading, List<Component> actions) -> {
+                if (leading == null && actions.isEmpty()) {
+                    Toolbar tb = new Toolbar(ctx);
+                    tb.setTitle(title);
+                    tb.setBackgroundColor(Colors.INDIGO.toArgb());
+                    tb.setTitleTextColor(android.graphics.Color.WHITE);
+                    // Sin listener propio: el inset superior lo aplica AndroidHost
+                    // al contenedor raiz (safe area unica para todo el contenido).
+                    yield tb;
+                }
+                // Con slots NO se usan vistas custom del Toolbar (el leading
+                // salia tras el titulo y las acciones invertidas): fila propia
+                // [leading | titulo Expanded | acciones en orden], glifos
+                // tintados de blanco para leerse sobre el fondo de la barra.
+                LinearLayout row = horizontal();
+                row.setBackgroundColor(Colors.INDIGO.toArgb());
+                if (leading != null) {
+                    View lv = render(leading);
+                    tintHeaderIcons(lv);
+                    row.addView(lv);
+                }
+                TextView titleView = textView(title, Colors.WHITE, 18, true);
+                titleView.setSingleLine(true);
+                titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                titleLp.gravity = Gravity.CENTER_VERTICAL;
+                if (leading != null) titleLp.leftMargin = dp(8);
+                row.addView(titleView, titleLp);
+                for (Component action : actions) {
+                    View av = render(action);
+                    tintHeaderIcons(av);
+                    row.addView(av);
+                }
+                yield row;
             }
             case CardNode(List<Component> children) -> {
                 FrameLayout card = new FrameLayout(ctx);
@@ -539,6 +656,11 @@ public final class AndroidRenderer {
                 ScrollView sv = new ScrollView(ctx);
                 sv.addView(render(child));
                 yield sv;
+            }
+            case ScrollHorizontalNode(Component child) -> {
+                HorizontalScrollView hsv = new HorizontalScrollView(ctx);
+                hsv.addView(render(child));
+                yield hsv;
             }
             case SectionNode(String title, List<Component> children) -> {
                 LinearLayout l = vertical();
@@ -725,6 +847,8 @@ public final class AndroidRenderer {
             case RadioNode(String label, State<Object> state, Object value) -> {
                 RadioButton rb = new RadioButton(ctx);
                 rb.setText(label);
+                Integer radioColor = bodyTextColor();
+                if (radioColor != null) rb.setTextColor(radioColor);
                 rb.setChecked(Objects.equals(state.get(), value));
                 state.observe(() -> rb.setChecked(Objects.equals(state.get(), value)));
                 rb.setOnClickListener(v -> state.set(value));
@@ -734,7 +858,19 @@ public final class AndroidRenderer {
                 List<String> items = new ArrayList<>(options);
                 if (state == null && placeholder != null && !placeholder.isBlank()) items.add(0, placeholder);
                 Spinner sp = new Spinner(ctx);
-                ArrayAdapter<String> adapter = new ArrayAdapter<>(ctx, android.R.layout.simple_spinner_item, items);
+                final Integer dropdownColor = bodyTextColor();
+                ArrayAdapter<String> adapter = new ArrayAdapter<String>(ctx, android.R.layout.simple_spinner_item, items) {
+                    @Override public View getView(int position, View convertView, ViewGroup parent) {
+                        View v = super.getView(position, convertView, parent);
+                        if (dropdownColor != null && v instanceof TextView tv) tv.setTextColor(dropdownColor);
+                        return v;
+                    }
+                    @Override public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                        View v = super.getDropDownView(position, convertView, parent);
+                        if (dropdownColor != null && v instanceof TextView tv) tv.setTextColor(dropdownColor);
+                        return v;
+                    }
+                };
                 adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
                 sp.setAdapter(adapter);
                 if (state != null && state.get() != null) {
@@ -798,12 +934,9 @@ public final class AndroidRenderer {
             }
 
             // ============ MEDIA ============
-            case ImageNode(String url) -> {
+            case ImageNode(String url, ImageFit fit) -> {
                 ImageView iv = new ImageView(ctx);
-                // Crop por defecto: una imagen declarativa con tamano fijo
-                // llena recortando (antes: CENTER_INSIDE con bandas vacias).
-                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                loadImage(iv, url);
+                loadImage(iv, url, fit);
                 yield iv;
             }
             case IconNode(int iconRes, double sizeDp, Glyph glyph, Color color) -> {
@@ -1250,6 +1383,9 @@ public final class AndroidRenderer {
             }
             case BottomSheetNode(List<Component> children, State<Boolean> open) ->
                 renderBottomSheet(children, open);
+            case DialogNode(State<Boolean> open, String title, Component content,
+                            List<Component> actions, boolean dismissible) ->
+                renderDialog(open, title, content, actions, dismissible);
         };
     }
 
@@ -1452,7 +1588,91 @@ public final class AndroidRenderer {
                     .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
             }
         };
-        open.observe(paint);
+        observeOnce(open, paint);
+        root.setVisibility(Boolean.TRUE.equals(open.get()) ? View.VISIBLE : View.GONE);
+        return root;
+    }
+
+    /** Dialogo centrado (espejo de renderBottomSheet, panel centrado con titulo/acciones). */
+    private View renderDialog(State<Boolean> open, String title, Component content,
+                              List<Component> actions, boolean dismissible) {
+        FrameLayout root = new FrameLayout(ctx);
+        root.setLayoutParams(new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        View scrim = new View(ctx);
+        scrim.setBackgroundColor(0x73000000);
+        // El scrim absorbe SIEMPRE los toques (modal): dismissible solo
+        // decide si tocar fuera cierra; nunca deja pasar el toque detras.
+        scrim.setClickable(true);
+        if (dismissible) scrim.setOnClickListener(v -> open.set(false));
+        root.addView(scrim, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout panel = vertical();
+        android.graphics.drawable.GradientDrawable panelBg = new android.graphics.drawable.GradientDrawable();
+        panelBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        panelBg.setCornerRadius(dp(24));
+        panelBg.setColor(isDarkTheme() ? Color.hex("#1E1E1E").toArgb() : android.graphics.Color.WHITE);
+        panel.setBackground(panelBg);
+        panel.setElevation(dp(8));
+        panel.setPadding(dp(20), dp(16), dp(20), dp(16));
+        panel.setClickable(true); // el panel absorbe toques (no cierran por el fondo)
+        if (title != null && !title.isBlank()) {
+            TextView t = textView(title, null, 18, true);
+            panel.addView(t);
+            panel.addView(new View(ctx), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(12)));
+        }
+        // Contenido scrolleable con alto acotado: titulo y acciones quedan
+        // siempre visibles aunque el contenido sea largo.
+        View contentView = render(content);
+        int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
+        int capH = (int) (screenH * 0.55f);
+        contentView.measure(
+            View.MeasureSpec.makeMeasureSpec(Math.max(0, screenW - dp(88)), View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        ScrollView contentScroll = new ScrollView(ctx);
+        contentScroll.addView(contentView);
+        contentScroll.setLayoutParams(new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            Math.min(contentView.getMeasuredHeight(), capH)));
+        panel.addView(contentScroll);
+        if (!actions.isEmpty()) {
+            FrameLayout actionsBox = new FrameLayout(ctx);
+            FlowLayout flow = new FlowLayout(ctx);
+            boolean first = true;
+            for (Component action : actions) {
+                View av = render(action);
+                FlowLayout.MarginLayoutParams alp = new FlowLayout.MarginLayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (!first) alp.leftMargin = dp(8);
+                first = false;
+                flow.addView(av, alp);
+            }
+            actionsBox.addView(flow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.END));
+            LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            boxLp.topMargin = dp(16);
+            panel.addView(actionsBox, boxLp);
+        }
+        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        panelLp.setMargins(dp(24), dp(16), dp(24), dp(16));
+        root.addView(panel, panelLp);
+        Runnable paint = () -> {
+            boolean isOpen = Boolean.TRUE.equals(open.get());
+            root.setVisibility(isOpen ? View.VISIBLE : View.GONE);
+            if (isOpen) {
+                panel.setAlpha(0f);
+                panel.setScaleX(0.9f);
+                panel.setScaleY(0.9f);
+                panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            }
+        };
+        observeOnce(open, paint);
         root.setVisibility(Boolean.TRUE.equals(open.get()) ? View.VISIBLE : View.GONE);
         return root;
     }
@@ -1538,42 +1758,137 @@ public final class AndroidRenderer {
         return g;
     }
 
-    private android.graphics.drawable.GradientDrawable fieldBackground(int strokeColor, int strokeDp) {
+    private android.graphics.drawable.GradientDrawable fieldBackground(int strokeColor, int fillColor, int strokeDp) {
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
         g.setCornerRadius(dp(8));
-        g.setColor(0xFFF9F9F9);
+        g.setColor(fillColor);
         g.setStroke(dp(strokeDp), strokeColor);
         return g;
     }
 
+    private int fieldFill() { return isDarkTheme() ? 0xFF1E1E2E : 0xFFF9F9F9; }
+    private int fieldStroke() { return isDarkTheme() ? 0xFF3A3A4E : 0xFFE0E0E0; }
+
     /** Aspecto pulido de campo: fondo suave, radio SM, borde que se tiñe al enfocar. */
     private void polishField(EditText e) {
-        e.setBackground(fieldBackground(0xFFE0E0E0, 1));
+        e.setBackground(fieldBackground(fieldStroke(), fieldFill(), 1));
+        if (isDarkTheme()) {
+            Integer body = bodyTextColor();
+            e.setTextColor(body != null ? body : 0xFFE8E8F0);
+            e.setHintTextColor(0xFF8A8A9E);
+        }
         int pad = dp(12);
         e.setPadding(pad, pad, pad, pad);
         e.setOnFocusChangeListener((v, hasFocus) ->
-            e.setBackground(fieldBackground(hasFocus ? Colors.INDIGO.toArgb() : 0xFFE0E0E0, hasFocus ? 2 : 1)));
+            e.setBackground(fieldBackground(hasFocus ? Colors.INDIGO.toArgb() : fieldStroke(), fieldFill(), hasFocus ? 2 : 1)));
     }
 
     private void loadImage(ImageView iv, String url) {
+        // Compatibilidad: el encaje se infiere del scaleType ya puesto en la vista.
+        ImageFit fit = iv.getScaleType() == ImageView.ScaleType.CENTER_CROP
+            ? ImageFit.COVER : ImageFit.CONTAIN;
+        loadImage(iv, url, fit);
+    }
+
+    private void loadImage(ImageView iv, String url, ImageFit fit) {
         if (url == null || url.isBlank()) return;
+        ImageFit effective = fit == null ? ImageFit.COVER : fit;
+        ImageView.ScaleType st = switch (effective) {
+            case COVER -> ImageView.ScaleType.CENTER_CROP;
+            // FIT_CENTER (no CENTER_INSIDE): contain de verdad, escalando
+            // hacia arriba si la imagen es menor que el marco.
+            case CONTAIN -> ImageView.ScaleType.FIT_CENTER;
+            case FILL -> ImageView.ScaleType.FIT_XY;
+        };
         if (url.startsWith("http://") || url.startsWith("https://")) {
             // Sin cache: placeholder centrado con aire; en cuanto llega, ImageLoader lo pone.
-            boolean crop = iv.getScaleType() == ImageView.ScaleType.CENTER_CROP;
             iv.setImageResource(android.R.drawable.ic_menu_gallery);
             iv.setBackgroundColor(Colors.GRAY_LIGHT.toArgb());
             iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             int pad = dp(40);
             iv.setPadding(pad, pad, pad, pad);
-            ImageLoader.loadInto(ctx, iv, url, crop);
+            ImageLoader.loadInto(ctx, iv, url, st);
             return;
         }
-        if (!tryLoadAsset(iv, url)) {
+        if (tryLoadAsset(iv, url)) {
+            iv.setScaleType(st);
+        } else {
             iv.setImageResource(android.R.drawable.ic_menu_gallery);
             iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             int pad = dp(40);
             iv.setPadding(pad, pad, pad, pad);
+        }
+    }
+
+    // --- observe unico por State (Dialog/BottomSheet): un delegado por State
+    // que invoca al paint vigente; sin esto cada render sumaba un listener. ---
+    private final java.util.Map<State<?>, Runnable> statePaintCurrent = new java.util.IdentityHashMap<>();
+    private final java.util.Set<State<?>> statePaintRegistered =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+    private void observeOnce(State<?> state, Runnable paint) {
+        statePaintCurrent.put(state, paint);
+        if (statePaintRegistered.add(state)) {
+            state.observe(() -> {
+                Runnable cur = statePaintCurrent.get(state);
+                if (cur != null) cur.run();
+            });
+        }
+    }
+
+    /** Aplica el estado deshabilitado/habilitado de forma simetrica (vistas cacheadas incluidas). */
+    private static void applyDisabled(View v, boolean disabled) {
+        setEnabledRecursive(v, !disabled);
+        v.setAlpha(disabled ? 0.45f : 1f);
+    }
+
+    private static void applyRipple(View v, Color color) {
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            int argb = color != null ? color.toArgb() : (Colors.INDIGO.toArgb() & 0x33FFFFFF);
+            android.content.res.ColorStateList rippleColor =
+                android.content.res.ColorStateList.valueOf(argb);
+            v.setForeground(new android.graphics.drawable.RippleDrawable(rippleColor, null, null));
+            v.setClickable(true);
+        }
+    }
+
+    /** Tiñe de blanco los iconos de un slot de Header (glyphs e ImageButton). */
+    private static void tintHeaderIcons(View v) {
+        if (v instanceof GlyphView gv) {
+            gv.setGlyphColor(android.graphics.Color.WHITE);
+        } else if (v instanceof android.widget.ImageButton ib) {
+            ib.setColorFilter(android.graphics.Color.WHITE);
+        }
+        if (v instanceof ViewGroup g) {
+            for (int i = 0; i < g.getChildCount(); i++) tintHeaderIcons(g.getChildAt(i));
+        }
+    }
+
+    /** Reaplica el efecto de un wrapper decorador sobre una vista ya renderizada. */
+    private void applyWrapper(Component wrapper, View v) {
+        if (wrapper instanceof StyledNode sn) {
+            styleApplier.apply(v, sn.style());
+        } else if (wrapper instanceof ClickableNode cn) {
+            if (cn.action() != null) v.setOnClickListener(x -> cn.action().run());
+        } else if (wrapper instanceof LongPressNode lp) {
+            if (lp.action() != null) v.setOnLongClickListener(x -> { lp.action().run(); return true; });
+        } else if (wrapper instanceof DisabledNode dn) {
+            applyDisabled(v, dn.isDisabled());
+        } else if (wrapper instanceof AnimNode an) {
+            applyAnim(v, an.kind(), an.durationMs());
+        } else if (wrapper instanceof ContentDescriptionNode cd) {
+            v.setContentDescription(cd.label());
+        } else if (wrapper instanceof RippleNode rn) {
+            applyRipple(v, rn.color());
+        }
+    }
+
+    /** Deshabilita recursivamente un subarbol (DisabledNode). */
+    private static void setEnabledRecursive(View v, boolean enabled) {
+        v.setEnabled(enabled);
+        if (v instanceof ViewGroup g) {
+            for (int i = 0; i < g.getChildCount(); i++) setEnabledRecursive(g.getChildAt(i), enabled);
         }
     }
 
@@ -1738,7 +2053,11 @@ public final class AndroidRenderer {
             box.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1)});
             box.setGravity(Gravity.CENTER);
             box.setTextSize(20);
-            box.setBackground(fieldBackground(0xFFE0E0E0, 1));
+            box.setBackground(fieldBackground(fieldStroke(), fieldFill(), 1));
+            if (isDarkTheme()) {
+                Integer body = bodyTextColor();
+                box.setTextColor(body != null ? body : 0xFFE8E8F0);
+            }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(56), 1);
             lp.setMargins(dp(4), 0, dp(4), 0);
             box.setLayoutParams(lp);

@@ -43,10 +43,12 @@ import colibriui.core.nodes.containers.ItemNode;
 import colibriui.core.nodes.containers.LazyListNode;
 import colibriui.core.nodes.containers.ListNode;
 import colibriui.core.nodes.containers.ScreenNode;
+import colibriui.core.nodes.containers.ScrollHorizontalNode;
 import colibriui.core.nodes.containers.ScrollNode;
 import colibriui.core.nodes.containers.SectionNode;
 import colibriui.core.nodes.containers.Tab;
 import colibriui.core.nodes.containers.TabsNode;
+import colibriui.core.nodes.feedback.DialogNode;
 import colibriui.core.nodes.feedback.LoadingNode;
 import colibriui.core.nodes.feedback.LoadingOverlayNode;
 import colibriui.core.nodes.feedback.ProgressRingNode;
@@ -76,7 +78,9 @@ import colibriui.core.nodes.input.SliderNode;
 import colibriui.core.nodes.input.TextAreaNode;
 import colibriui.core.nodes.input.TimePickerNode;
 import colibriui.core.nodes.input.ToggleNode;
+import colibriui.core.nodes.layout.AlignNode;
 import colibriui.core.nodes.layout.CenterNode;
+import colibriui.core.nodes.layout.PositionedNode;
 import colibriui.core.nodes.layout.ColumnNode;
 import colibriui.core.nodes.layout.DividerNode;
 import colibriui.core.nodes.layout.ExpandedNode;
@@ -92,6 +96,7 @@ import colibriui.core.nodes.media.MapPin;
 import colibriui.core.nodes.media.IconNode;
 import colibriui.core.nodes.media.ImageRoundedNode;
 import colibriui.core.nodes.media.VideoThumbnailNode;
+import colibriui.core.nodes.media.ImageFit;
 import colibriui.core.nodes.media.ImageNode;
 import colibriui.core.nodes.media.SvgNode;
 import colibriui.core.nodes.media.VideoNode;
@@ -157,6 +162,22 @@ public final class UI {
     public static Component Stack(Component... children)   { return new StackNode(List.of(children)); }
     public static Component Wrap(Component... children)    { return new WrapNode(List.of(children)); }
     public static Component Center(Component child)        { return new CenterNode(child); }
+    /** Alinea un hijo en el espacio disponible: -1 inicio, 0 centro, 1 fin (como Flutter Align). */
+    public static Component Align(Component child)         { return new AlignNode(child, 0, 0, null, null); }
+    public static Component Align(Component child, double alignX, double alignY) {
+        return new AlignNode(child, alignX, alignY, null, null);
+    }
+    public static Component Align(Component child, double alignX, double alignY,
+                                  Double widthFactor, Double heightFactor) {
+        return new AlignNode(child, alignX, alignY, widthFactor, heightFactor);
+    }
+    /** Ancla un hijo de un {@link #Stack} a los bordes (dp, null = sin anclar). Solo vale dentro de Stack. */
+    public static Component Positioned(Component child, Double left, Double top, Double right, Double bottom) {
+        return new PositionedNode(child, left, top, right, bottom);
+    }
+    public static Component Positioned(Component child, double left, double top) {
+        return new PositionedNode(child, left, top, null, null);
+    }
     public static Component Expanded(Component child)      { return new ExpandedNode(child, 1); }
     public static Component Expanded(Component child, int flex) { return new ExpandedNode(child, flex); }
     public static Component Gap(double dp)                 { return new GapNode(dp); }
@@ -182,6 +203,10 @@ public final class UI {
     public static Component Header(CharSequence title) {
         return new HeaderNode(title.toString()).style(Themes.current().header());
     }
+    /** Header con leading (p. ej. boton atras) y acciones a la derecha, estilo AppBar. */
+    public static Component Header(CharSequence title, Component leading, Component... actions) {
+        return new HeaderNode(title.toString(), leading, List.of(actions)).style(Themes.current().header());
+    }
     public static Component Card(Component... children) {
         return new CardNode(List.of(children)).style(Themes.current().card());
     }
@@ -196,6 +221,31 @@ public final class UI {
     }
     public static Component Item(Glyph glyph, CharSequence title, CharSequence subtitle, Runnable action) {
         return new ItemNode(0, title.toString(), subtitle.toString(), action, glyph).style(Themes.current().item());
+    }
+    /**
+     * Fila completa estilo Flutter ListTile: leading + titulo/subtitulo +
+     * trailing, con tap en toda la fila. Compuesto sin nodo propio.
+     */
+    public static Component ListTile(Component leading, CharSequence title, CharSequence subtitle,
+                                     Component trailing, Runnable onTap) {
+        java.util.ArrayList<Component> parts = new java.util.ArrayList<>();
+        if (leading != null) {
+            parts.add(leading);
+            parts.add(Gap(Space.MD));
+        }
+        java.util.ArrayList<Component> texts = new java.util.ArrayList<>();
+        texts.add(Body(title).style(colibriui.core.Style.empty().bold()));
+        if (subtitle != null && !subtitle.isEmpty()) texts.add(Caption(subtitle));
+        parts.add(Expanded(Column(texts.toArray(new Component[0]))));
+        if (trailing != null) {
+            parts.add(Gap(Space.MD));
+            parts.add(trailing);
+        }
+        Component row = Row(parts.toArray(new Component[0])).style(Themes.current().item());
+        return onTap != null ? row.onClick(onTap) : row;
+    }
+    public static Component ListTile(CharSequence title, CharSequence subtitle, Runnable onTap) {
+        return ListTile(null, title, subtitle, null, onTap);
     }
     public static Component Section(CharSequence title, Component... children) {
         return new SectionNode(title.toString(), List.of(children));
@@ -229,6 +279,8 @@ public final class UI {
         return new GridNode(columns, List.of(children));
     }
     public static Component Scroll(Component child) { return new ScrollNode(child); }
+    /** Como {@link #Scroll} pero con desplazamiento horizontal. */
+    public static Component ScrollHorizontal(Component child) { return new ScrollHorizontalNode(child); }
     public static Component PullToRefresh(Component child, Runnable onRefresh) {
         return new PullToRefreshNode(child, onRefresh);
     }
@@ -256,6 +308,49 @@ public final class UI {
     public static Component TextArea(CharSequence placeholder, State<String> state) { return new TextAreaNode(placeholder.toString(), state); }
     public static Component Check(CharSequence label, State<Boolean> state)       { return new CheckNode(label.toString(), state); }
     public static Component Toggle(CharSequence label, State<Boolean> state)      { return new ToggleNode(label.toString(), state); }
+    /**
+     * Campo con etiqueta y error opcional (compuesto). Lee {@code errorState}
+     * al componerse: observa ese estado en tu pantalla si debe repintar solo,
+     * o actualiza el error junto con otro estado ya observado.
+     */
+    public static Component LabeledField(CharSequence label, CharSequence placeholder,
+                                         State<String> state, State<String> errorState) {
+        String error = errorState == null || errorState.get() == null ? "" : errorState.get();
+        return Column(
+            Label(label),
+            Gap(Space.SM),
+            Field(placeholder, state),
+            error.isEmpty() ? Body("") : Caption(error)
+                .style(colibriui.core.Style.empty().fg(colibriui.theme.Colors.RED))
+        );
+    }
+    public static Component LabeledField(CharSequence label, CharSequence placeholder, State<String> state) {
+        return LabeledField(label, placeholder, state, null);
+    }
+    /** Fila táctil completa con checkbox a la derecha (compuesto estilo Flutter *ListTile). */
+    public static Component CheckboxListTile(CharSequence label, CharSequence subtitle, State<Boolean> state) {
+        return Row(
+            Expanded(Column(
+                Body(label).style(colibriui.core.Style.empty().bold()),
+                subtitle == null || subtitle.isEmpty() ? Body("") : Caption(subtitle)
+            )),
+            Gap(Space.MD),
+            Check("", state).contentDescription(label.toString())
+        ).style(Themes.current().item())
+         .onClick(() -> state.update(v -> !Boolean.TRUE.equals(v)));
+    }
+    /** Fila táctil completa con switch a la derecha (compuesto estilo Flutter *ListTile). */
+    public static Component SwitchListTile(CharSequence label, CharSequence subtitle, State<Boolean> state) {
+        return Row(
+            Expanded(Column(
+                Body(label).style(colibriui.core.Style.empty().bold()),
+                subtitle == null || subtitle.isEmpty() ? Body("") : Caption(subtitle)
+            )),
+            Gap(Space.MD),
+            Toggle("", state).contentDescription(label.toString())
+        ).style(Themes.current().item())
+         .onClick(() -> state.update(v -> !Boolean.TRUE.equals(v)));
+    }
     public static Component Slider(double min, double max, State<Double> state)   { return new SliderNode(min, max, 0, state); }
     public static Component Slider(double min, double max, double step, State<Double> state) {
         return new SliderNode(min, max, step, state);
@@ -263,6 +358,17 @@ public final class UI {
     @SuppressWarnings("unchecked")
     public static <T> Component Radio(CharSequence label, State<T> state, T value) {
         return new RadioNode(label.toString(), (State<Object>) (State<?>) state, value);
+    }
+    /** Grupo de radios desde opciones de texto sobre un mismo {@code State<String>} (compuesto). */
+    public static Component RadioGroup(List<String> options, State<String> selected) {
+        java.util.ArrayList<Component> rows = new java.util.ArrayList<>();
+        boolean first = true;
+        for (String option : options) {
+            if (!first) rows.add(Gap(Space.SM));
+            first = false;
+            rows.add(Radio(option, selected, option));
+        }
+        return Column(rows.toArray(new Component[0]));
     }
     public static Component Dropdown(CharSequence placeholder, List<String> options) {
         return new DropdownNode(placeholder.toString(), options, null);
@@ -278,6 +384,8 @@ public final class UI {
 
     // ===================== MEDIA =====================
     public static Component Image(CharSequence url)        { return new ImageNode(url.toString()); }
+    /** Imagen con encaje en su marco (COVER recorta, CONTAIN cabe entero, FILL estira). */
+    public static Component Image(CharSequence url, ImageFit fit) { return new ImageNode(url.toString(), fit); }
     public static Component Icon(int iconRes)              { return new IconNode(iconRes, 24, null, null); }
     public static Component Icon(int iconRes, double sizeDp) { return new IconNode(iconRes, sizeDp, null, null); }
     public static Component Icon(Glyph glyph)              { return new IconNode(0, 24, glyph, null); }
@@ -694,5 +802,20 @@ public final class UI {
     }
     public static Component BottomSheet(State<Boolean> open, Component... children) {
         return new BottomSheetNode(List.of(children), open);
+    }
+    /**
+     * Dialogo declarativo centrado y controlado por {@code open}: tus botones
+     * de accion cierran escribiendo {@code open.set(false)}. Tocar fuera
+     * tambien cierra. Ponlo en un {@code Stack} sobre el contenido a tapar.
+     */
+    public static Component Dialog(State<Boolean> open, CharSequence title, Component content,
+                                   Component... actions) {
+        return new DialogNode(open, title == null ? "" : title.toString(), content,
+            List.of(actions), true);
+    }
+    public static Component Dialog(State<Boolean> open, CharSequence title, Component content,
+                                   boolean dismissible, Component... actions) {
+        return new DialogNode(open, title == null ? "" : title.toString(), content,
+            List.of(actions), dismissible);
     }
 }

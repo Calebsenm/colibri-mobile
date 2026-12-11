@@ -11,9 +11,18 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import colibriui.core.nodes.ClickableNode;
+import colibriui.core.nodes.DisabledNode;
+import colibriui.core.nodes.LongPressNode;
+import colibriui.core.nodes.containers.HeaderNode;
+import colibriui.core.nodes.feedback.DialogNode;
+import colibriui.core.nodes.media.ImageFit;
+import colibriui.core.nodes.media.ImageNode;
 import colibriui.core.nodes.StyledNode;
 import colibriui.core.nodes.containers.GridNode;
+import colibriui.core.nodes.containers.ScrollHorizontalNode;
+import colibriui.core.nodes.layout.AlignNode;
 import colibriui.core.nodes.layout.ColumnNode;
+import colibriui.core.nodes.layout.PositionedNode;
 import colibriui.core.nodes.layout.RowNode;
 import colibriui.core.nodes.text.BodyNode;
 import colibriui.core.nodes.text.HeadingNode;
@@ -61,6 +70,89 @@ class NodesTest {
         Component c = new BodyNode("tocame").onClick(() -> { });
         ClickableNode clickable = assertInstanceOf(ClickableNode.class, c);
         assertTrue(clickable.child() instanceof BodyNode);
+    }
+
+    @Test
+    void alignValidatesRangeAndFactors() {
+        Component child = new BodyNode("x");
+        new AlignNode(child, -1, 1, null, null);
+        assertThrows(IllegalArgumentException.class, () -> new AlignNode(child, 2, 0, null, null));
+        assertThrows(IllegalArgumentException.class, () -> new AlignNode(child, 0, -1.5, null, null));
+        assertThrows(IllegalArgumentException.class, () -> new AlignNode(child, 0, 0, 0.0, null));
+        assertThrows(IllegalArgumentException.class, () -> new AlignNode(child, 0, 0, null, Double.NaN));
+        assertThrows(NullPointerException.class, () -> new AlignNode(null, 0, 0, null, null));
+    }
+
+    @Test
+    void positionedValidatesEdges() {
+        Component child = new BodyNode("x");
+        new PositionedNode(child, null, null, null, null);
+        assertThrows(IllegalArgumentException.class, () -> new PositionedNode(child, -4.0, null, null, null));
+        assertThrows(IllegalArgumentException.class, () -> new PositionedNode(child, null, Double.NaN, null, null));
+        assertThrows(NullPointerException.class, () -> new PositionedNode(null, 0.0, 0.0, null, null));
+    }
+
+    @Test
+    void scrollHorizontalRequiresChild() {
+        assertThrows(NullPointerException.class, () -> new ScrollHorizontalNode(null));
+    }
+
+    @Test
+    void alignAndPositionedRejectNonFiniteValues() {
+        Component child = new BodyNode("x");
+        assertThrows(IllegalArgumentException.class,
+            () -> new AlignNode(child, 0, 0, Double.POSITIVE_INFINITY, null));
+        assertThrows(IllegalArgumentException.class,
+            () -> new PositionedNode(child, Double.POSITIVE_INFINITY, null, null, null));
+    }
+
+    @Test
+    void disabledAndLongPressRejectNullChild() {
+        assertThrows(NullPointerException.class, () -> new DisabledNode(null, true));
+        assertThrows(NullPointerException.class, () -> new LongPressNode(null, () -> { }));
+    }
+
+    @Test
+    void componentLongPressWrapsInLongPressNode() {
+        Component c = new BodyNode("mantenme").longPress(() -> { });
+        LongPressNode node = assertInstanceOf(LongPressNode.class, c);
+        assertTrue(node.child() instanceof BodyNode);
+    }
+
+    @Test
+    void dialogValidatesAndCopiesActions() {
+        State<Boolean> open = State.of(false);
+        Component content = new BodyNode("cuerpo");
+        DialogNode dialog = new DialogNode(open, "Titulo", content, List.of(new BodyNode("OK")), true);
+        assertEquals(open, dialog.open());
+        assertEquals("", new DialogNode(open, null, content, null, true).title());
+        assertThrows(NullPointerException.class, () -> new DialogNode(null, "t", content, List.of(), true));
+        assertThrows(NullPointerException.class, () -> new DialogNode(open, "t", null, List.of(), true));
+        assertThrows(UnsupportedOperationException.class,
+            () -> dialog.actions().add(new BodyNode("x")));
+    }
+
+    @Test
+    void componentDisabledWrapsInDisabledNode() {
+        DisabledNode node = assertInstanceOf(DisabledNode.class, new BodyNode("x").disabled());
+        assertTrue(node.isDisabled());
+        assertInstanceOf(BodyNode.class, node.child());
+        assertEquals(false, assertInstanceOf(DisabledNode.class,
+            new BodyNode("x").disabled(false)).isDisabled());
+    }
+
+    @Test
+    void imageFitDefaultsToCover() {
+        assertEquals(ImageFit.COVER, new ImageNode("http://x/y.png").fit());
+        assertEquals(ImageFit.CONTAIN, new ImageNode("http://x/y.png", ImageFit.CONTAIN).fit());
+        assertEquals(ImageFit.COVER, new ImageNode("http://x/y.png", null).fit());
+    }
+
+    @Test
+    void headerSecondaryConstructorHasNoLeadingOrActions() {
+        HeaderNode header = new HeaderNode("Titulo");
+        assertEquals(null, header.leading());
+        assertTrue(header.actions().isEmpty());
     }
 
     @Test

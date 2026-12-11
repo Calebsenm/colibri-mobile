@@ -8,6 +8,8 @@ import colibriui.core.nodes.AnimNode;
 import colibriui.core.nodes.AnimatedCrossfadeNode;
 import colibriui.core.nodes.AnimatedVisibilityNode;
 import colibriui.core.nodes.ClickableNode;
+import colibriui.core.nodes.DisabledNode;
+import colibriui.core.nodes.LongPressNode;
 import colibriui.core.nodes.RippleNode;
 import colibriui.core.nodes.StyledNode;
 import colibriui.core.nodes.buttons.ChipNode;
@@ -38,6 +40,7 @@ import colibriui.core.nodes.containers.ItemNode;
 import colibriui.core.nodes.containers.LazyListNode;
 import colibriui.core.nodes.containers.ListNode;
 import colibriui.core.nodes.containers.ScreenNode;
+import colibriui.core.nodes.containers.ScrollHorizontalNode;
 import colibriui.core.nodes.containers.ScrollNode;
 import colibriui.core.nodes.containers.SectionNode;
 import colibriui.core.nodes.containers.SegmentedNode;
@@ -45,6 +48,7 @@ import colibriui.core.nodes.containers.StatusDotNode;
 import colibriui.core.nodes.containers.TabsNode;
 import colibriui.core.nodes.feedback.BarChartNode;
 import colibriui.core.nodes.feedback.CompassNode;
+import colibriui.core.nodes.feedback.DialogNode;
 import colibriui.core.nodes.feedback.LoadingNode;
 import colibriui.core.nodes.feedback.LoadingOverlayNode;
 import colibriui.core.nodes.feedback.ProgressBarNode;
@@ -72,11 +76,13 @@ import colibriui.core.nodes.input.SliderNode;
 import colibriui.core.nodes.input.TextAreaNode;
 import colibriui.core.nodes.input.TimePickerNode;
 import colibriui.core.nodes.input.ToggleNode;
+import colibriui.core.nodes.layout.AlignNode;
 import colibriui.core.nodes.layout.CenterNode;
 import colibriui.core.nodes.layout.ColumnNode;
 import colibriui.core.nodes.layout.DividerNode;
 import colibriui.core.nodes.layout.ExpandedNode;
 import colibriui.core.nodes.layout.GapNode;
+import colibriui.core.nodes.layout.PositionedNode;
 import colibriui.core.nodes.layout.RowNode;
 import colibriui.core.nodes.layout.SpacerNode;
 import colibriui.core.nodes.layout.StackNode;
@@ -109,11 +115,12 @@ import colibriui.core.nodes.text.SubheadingNode;
  */
 public sealed interface Component permits
     // Wrappers y animacion
-    StyledNode, ClickableNode, AnimNode, RippleNode, AnimatedVisibilityNode, AnimatedCrossfadeNode,
+    StyledNode, ClickableNode, LongPressNode, DisabledNode, AnimNode, RippleNode, AnimatedVisibilityNode, AnimatedCrossfadeNode,
     ContentDescriptionNode,
 
     // Layout
     ColumnNode, RowNode, StackNode, WrapNode, CenterNode, ExpandedNode, GapNode, DividerNode, SpacerNode,
+    AlignNode, PositionedNode,
 
     // Texto
     DisplayNode, HeadingNode, SubheadingNode, BodyNode, CaptionNode, LabelNode,
@@ -123,7 +130,7 @@ public sealed interface Component permits
     IconButtonNode, FabNode, ChipNode, PillNode, TrendNode, FabExtendedNode,
 
     // Contenedores
-    ScreenNode, HeaderNode, CardNode, ItemNode, ListNode, LazyListNode, GridNode, ScrollNode,
+    ScreenNode, HeaderNode, CardNode, ItemNode, ListNode, LazyListNode, GridNode, ScrollNode, ScrollHorizontalNode,
     SectionNode, BadgeNode, AvatarNode, TabsNode, DrawerNode, EmptyStateNode,
     StatusDotNode, GradientCardNode, HeroNode, ErrorStateNode, DrawerHeaderNode,
     BreadcrumbNode, SegmentedNode, AccordionNode, BottomSheetNode,
@@ -140,7 +147,8 @@ public sealed interface Component permits
     // Feedback declarativo
     LoadingNode, ProgressBarNode, PullToRefreshNode, ProgressRingNode, RatingNode,
     RatingInputNode, SparklineNode, SkeletonNode, LoadingOverlayNode,
-    WaveformNode, ParticlesNode, BarChartNode, PieChartNode, RollingCounterNode, CompassNode
+    WaveformNode, ParticlesNode, BarChartNode, PieChartNode, RollingCounterNode, CompassNode,
+    DialogNode
 {
     /** Aplica un estilo (se envuelve en StyledNode). */
     default Component style(Style style) {
@@ -171,6 +179,17 @@ public sealed interface Component permits
     default Component onClick(Runnable action) {
         return new ClickableNode(this, action);
     }
+
+    /** Accion al mantener pulsado cualquier componente (LongPressNode). */
+    default Component longPress(Runnable action) {
+        return new LongPressNode(this, action);
+    }
+
+    /** Deshabilita este componente y su subarbol (atenuado y sin interaccion). */
+    default Component disabled() { return new DisabledNode(this, true); }
+
+    /** Habilita/deshabilita este componente y su subarbol. */
+    default Component disabled(boolean disabled) { return new DisabledNode(this, disabled); }
 
     // ---------- micro-animaciones (modificadores universales) ----------
 

@@ -39,6 +39,10 @@ final class ImageLoader {
         }
     };
 
+    /** Descargas en curso por URL: vistas esperando con su ScaleType deseado. */
+    private static final java.util.Map<String, java.util.Map<ImageView, ImageView.ScaleType>> PENDING =
+        new java.util.HashMap<>();
+
     private static File diskFile(Context ctx, String url) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -54,13 +58,19 @@ final class ImageLoader {
     }
 
     static void loadInto(Context ctx, ImageView iv, String url, boolean crop) {
+        loadInto(ctx, iv, url, crop ? ImageView.ScaleType.CENTER_CROP : null);
+    }
+
+    /** Como el de boolean: {@code scaleType} null = no tocar la escala actual. */
+    static void loadInto(Context ctx, ImageView iv, String url, ImageView.ScaleType scaleType) {
         iv.setTag(url);
         synchronized (MEMORY) {
             Bitmap cached = MEMORY.get(url);
             if (cached != null) {
                 iv.setPadding(0, 0, 0, 0);
+                iv.setBackground(null);
                 iv.setImageBitmap(cached);
-                if (crop) iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                if (scaleType != null) iv.setScaleType(scaleType);
                 return;
             }
         }
@@ -70,18 +80,33 @@ final class ImageLoader {
             if (bmp != null) {
                 synchronized (MEMORY) { MEMORY.put(url, bmp); }
                 iv.setPadding(0, 0, 0, 0);
+                iv.setBackground(null);
                 iv.setImageBitmap(bmp);
-                if (crop) iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                if (scaleType != null) iv.setScaleType(scaleType);
                 return;
             }
         }
+        // Deduplicar: si ya hay descarga en curso para esta URL, esta vista
+        // espera su resultado en vez de lanzar otra (con rebuild-total, cada
+        // tecla/rebuild relanzaba la descarga de la misma imagen).
+        synchronized (PENDING) {
+            java.util.Map<ImageView, ImageView.ScaleType> waiters = PENDING.get(url);
+            if (waiters != null) {
+                waiters.put(iv, scaleType);
+                return;
+            }
+            java.util.Map<ImageView, ImageView.ScaleType> first = new java.util.IdentityHashMap<>();
+            first.put(iv, scaleType);
+            PENDING.put(url, first);
+        }
         POOL.execute(() -> {
+            Bitmap bmp = null;
+            byte[] bytes = null;
             try {
                 HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(20000);
                 conn.setInstanceFollowRedirects(true);
-                byte[] bytes;
                 try (InputStream in = conn.getInputStream()) {
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
                     byte[] buf = new byte[8192];
@@ -89,21 +114,32 @@ final class ImageLoader {
                     while ((n = in.read(buf)) != -1) baos.write(buf, 0, n);
                     bytes = baos.toByteArray();
                 }
-                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-                if (bmp == null) return;
+                bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            } catch (Exception ignored) {
+                // Sin red / URL invalida: las vistas esperan conservan el placeholder.
+            }
+            java.util.Map<ImageView, ImageView.ScaleType> waiters;
+            synchronized (PENDING) { waiters = PENDING.remove(url); }
+            if (bmp != null) {
                 synchronized (MEMORY) { MEMORY.put(url, bmp); }
-                try (FileOutputStream fos = new FileOutputStream(disk)) {
-                    fos.write(bytes);
+                if (bytes != null) {
+                    try (FileOutputStream fos = new FileOutputStream(disk)) {
+                        fos.write(bytes);
+                    } catch (Exception ignored) { }
                 }
+                final Bitmap result = bmp;
                 MAIN.post(() -> {
-                    if (url.equals(iv.getTag())) {
-                        iv.setPadding(0, 0, 0, 0);
-                        iv.setImageBitmap(bmp);
-                        if (crop) iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    if (waiters == null) return;
+                    for (java.util.Map.Entry<ImageView, ImageView.ScaleType> e : waiters.entrySet()) {
+                        ImageView target = e.getKey();
+                        if (url.equals(target.getTag())) {
+                            target.setPadding(0, 0, 0, 0);
+                            target.setBackground(null);
+                            target.setImageBitmap(result);
+                            if (e.getValue() != null) target.setScaleType(e.getValue());
+                        }
                     }
                 });
-            } catch (Exception ignored) {
-                // Sin red / URL invalida: se queda el placeholder ya puesto.
             }
         });
     }

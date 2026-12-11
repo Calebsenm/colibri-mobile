@@ -293,11 +293,14 @@ Ejemplo de sensor bien hecho:
 | `Row(children...)` | Horizontal. **Centra en vertical por defecto** |
 | `Stack(children...)` | Superpone hijos (FrameLayout) |
 | `Center(child)` | Centra su hijo en ambos ejes |
+| `Align(child[, x, y[, widthFactor, heightFactor]])` | Alinea un hijo por fracciones −1…1 dentro del espacio disponible |
+| `Positioned(child, left, top, right, bottom)` | Ancla un hijo de un `Stack` a los bordes (dp; `null` = sin anclar; ambos bordes opuestos lo estiran) |
 | `Expanded(child[, flex])` | Ocupa el espacio sobrante (solo como hijo directo de `Row`/`Column`) |
 | `Spacer()` | Muelle flexible (como `Expanded` vacío) |
 | `Gap(dp)` | Hueco fijo entre hijos |
 | `Wrap(children...)` | FlowLayout: salta de línea al llegar al ancho (chips, botones) |
 | `Scroll(child)` | Scroll vertical de un hijo |
+| `ScrollHorizontal(child)` | Scroll horizontal de un hijo (ideal para filas de chips/imágenes) |
 | `LazyList(items, renderer)` | Lista **virtualizada** en un `ScrollView`: solo existen las vistas visibles |
 | `List(children...)` | Columna con scroll (sin virtualizar: para listas cortas) |
 | `Grid(columns, children...)` | Rejilla por filas |
@@ -360,6 +363,8 @@ La paleta `colibriui.theme.Colors` trae constantes (`WHITE`, `BLACK`, `INDIGO`,
 | `.fadeIn([ms])`, `.slideUp()`, `.scaleIn()`, `.press()` | Animación de entrada |
 | `.shimmer()` | Brillo pulsante (skeletons) |
 | `.ripple(Color)` | Ondita táctil Material |
+| `.longPress(Runnable)` | Acción al mantener pulsado (menús contextuales, borrar…) |
+| `.disabled([boolean])` | Atenúa y desactiva el subárbol (restaurable con `disabled(false)`) |
 
 ---
 
@@ -410,7 +415,7 @@ Slider(0, 100, volume)
 
 ## 8. Contenedores y widgets compuestos
 
-- **Estructura**: `Screen(header, body)`, `Header(title)` (barra superior
+- **Estructura**: `Screen(header, body)`, `Header(title[, leading, actions...])` (barra superior con slots: leading a la izquierda, acciones a la derecha)
   índigo), `Card(...)`, `ElevatedCard(...)`, `GradientCard([gradient,] ...)`,
   `ImageCard(url, title, subtitle, action)`, `Hero(header, body[, heightDp])`.
 - **Filas de contenido**: `Item(icono, título, subtítulo[, action])`,
@@ -428,6 +433,7 @@ Slider(0, 100, volume)
   `Timeline(Step...)`, `Stepper(current, total, labels...)`, `Breadcrumb(path...)`.
 - **Plegables y overlays**: `Accordion(title, content[, expandedState])`,
   `BottomSheet(openState, children...)` (panel inferior con scrim),
+  `Dialog(openState, title, content, actions...)` (diálogo centrado declarativo; va en un `Stack` sobre el contenido),
   `LoadingOverlay(child, loadingState)`, `AnimatedVisibility(visible, child)`,
   `AnimatedCrossfade(first, second, showFirst)`.
 - **Vacíos y carga**: `EmptyState(icono, título, subtítulo[, acción])`,
@@ -450,6 +456,8 @@ Slider(0, 100, volume)
   dale **ancho y alto** en el estilo, o la vista colapsará a su tamaño
   intrínseco:
   `Image(url).style(Style.empty().width(330).height(195))`.
+  El encaje en el marco se elige con `Image(url, ImageFit.COVER|CONTAIN|FILL)`
+  (COVER recorta, CONTAIN cabe entero escalando, FILL estira deformando).
 - `Avatar(url|glyph|iconRes[, sizeDp])`: foto recortada en círculo; si la URL
   falla, muestra una persona vectorial de placeholder (ya no un icono roto).
 - `ImageRounded(url[, radiusDp[, heightDp]])`: imagen con esquinas redondeadas.
@@ -771,9 +779,9 @@ java -jar ../cli/target/colibri-cli.jar run
 
 | Módulo | Qué contiene | Depende de |
 |---|---|---|
-| `core` | Contrato `Component` sealed (~85 nodos), `Style`, `State`, `Color`, `Glyph` (33 iconos oficiales Material), cliente WebSocket puro | — |
+| `core` | Contrato `Component` sealed (99 nodos), `Style`, `State`, `Color`, `Glyph` (33 iconos oficiales Material), cliente WebSocket puro | — |
 | `theme` | `Colors`, `StyleBuilders`, `Theme` (tokens sobreescribibles), `Themes` (registro + dark automático), tokens `Radius/Space/Gradients/Shadows` | core |
-| `widgets` | Catálogo semántico `UI.*` (~110 funciones: layout, texto, inputs, contenedores, media, charts premium) | core, theme |
+| `widgets` | Catálogo semántico `UI.*` (112 funciones: layout, texto, inputs, contenedores, media, charts premium) | core, theme |
 | `android` | `AndroidHost` (pila + navegación + insets), `AndroidRenderer` exhaustivo, `Navigator`, `Feedback`, `Store`, `ImageLoader`, `VirtualListView` y vistas custom (cámara, vídeo, mapa, charts, brújula, partículas…) | core, theme |
 | `cli` | CLI `colibri` (picocli, fat jar): scaffolding, pipeline sin Gradle, firma, doctor, dev, screenshot | — |
 | `apps/` | (vacío a propósito: sin apps de ejemplo versionadas; las plantillas viven en la CLI) | — |

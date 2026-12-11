@@ -34,8 +34,10 @@ Caption("Actualizado hace 2 horas")
 | `Column` | `Column(Component...)` | LinearLayout VERTICAL |
 | `Row` | `Row(Component...)` | LinearLayout HORIZONTAL |
 | `Stack` | `Stack(Component...)` | FrameLayout (z-order = orden) |
-| `Wrap` 🟡 | `Wrap(Component...)` | MVP: fila con scroll horizontal |
+| `Wrap` | `Wrap(Component...)` | FlowLayout propio: salta de línea al llegar al ancho |
 | `Center` | `Center(Component)` | FrameLayout + Gravity.CENTER |
+| `Align` | `Align(Component[, alignX, alignY[, widthFactor, heightFactor]])` | alinea un hijo por fracciones -1..1 (como Flutter) |
+| `Positioned` | `Positioned(Component, left, top, right, bottom)` | ancla un hijo de `Stack` a bordes (dp; null = sin anclar) |
 | `Expanded` | `Expanded(Component)` / `(Component, int flex)` | weight en el Row/Column padre |
 | `Gap` | `Gap(double dp)` | View vacío dp×dp |
 | `Divider` | `Divider()` | View 1dp #E0E0E0 |
@@ -72,9 +74,10 @@ Patrón `Nombre(label, Runnable)`; la variante (color) está en el nombre, no en
 | Función | Firma | Renderer |
 |---|---|---|
 | `Screen` | `Screen(Component header, Component body)` | vertical: header + body weight 1 |
-| `Header` | `Header(CharSequence title)` | Toolbar nativa (token `header()`) |
+| `Header` | `Header(CharSequence title)` / `(title, leading, actions...)` | Toolbar nativa (token `header()`); leading a la izquierda y acciones a la derecha |
 | `Card` | `Card(Component...)` | FrameLayout + fondo/radio/elevación token `card()` |
 | `Item` | `Item(int icon, CharSequence title, CharSequence subtitle[, Runnable])` | fila icono + título/subtítulo |
+| `ListTile` | `ListTile(leading, title, subtitle, trailing, onTap)` | compuesto: fila leading/título/trailing con tap en toda la fila |
 | `Section` | `Section(CharSequence title, Component...)` | Column(Subheading + hijos) |
 | `Badge` | `Badge(Component, CharSequence label)` | FrameLayout + insignia roja esquina |
 | `Avatar` | `Avatar(int iconRes)` / `Avatar(CharSequence url)` | ImageView circular 48dp (url = asset local) |
@@ -85,9 +88,10 @@ Patrón `Nombre(label, Runnable)`; la variante (color) está en el nombre, no en
 | Función | Firma | Estado |
 |---|---|---|
 | `List` | `List(Component...)` | ✅ ScrollView + columna (token `list()`) |
-| `LazyList` / `Items` | `LazyList(List<T>, Function<T,Component>)` | 🟡 MVP sin virtualizar (columna+scroll); RecyclerView pendiente |
+| `LazyList` / `Items` | `LazyList(List<T>, Function<T,Component>)` | ✅ virtualizada (`VirtualListView` propia dentro de ScrollView) |
 | `Grid` | `Grid(int columns, Component...)` | ✅ filas de N columnas en ScrollView |
 | `Scroll` | `Scroll(Component)` | ✅ ScrollView |
+| `ScrollHorizontal` | `ScrollHorizontal(Component)` | ✅ HorizontalScrollView |
 | `PullToRefresh` | `PullToRefresh(Component, Runnable)` | 🟡 renderiza el hijo (gesto = androidx, pendiente) |
 | `EmptyState` | `(int icon, CharSequence title, CharSequence subtitle[, Component action])` | ✅ columna centrada |
 
@@ -104,8 +108,11 @@ LazyList(users, user -> Item(Icons.PERSON, user.name(), user.email()))
 | `FieldNumber` | `(CharSequence[, State<String>])` | `TYPE_CLASS_NUMBER` |
 | `TextArea` | `(CharSequence[, State<String>])` | multilínea (mín. 3) |
 | `Check` / `Toggle` | `(CharSequence, State<Boolean>)` | CheckBox / Switch |
+| `LabeledField` | `(label, placeholder, State<String>[, errorState])` | compuesto: etiqueta + campo + error en rojo |
+| `CheckboxListTile` / `SwitchListTile` | `(label, subtitle, State<Boolean>)` | compuestos: fila táctil completa con el control a la derecha |
 | `Slider` | `(double min, double max, State<Double>)` / `(+ double step, …)` | SeekBar |
 | `Radio` | `(CharSequence, State<T>, T value)` | grupo por igualdad de valor |
+| `RadioGroup` | `(List<String>, State<String>)` | compuesto: columna de `Radio` sobre el mismo estado |
 | `Dropdown` | `(CharSequence, List<String>[, State<String>])` | Spinner |
 | `DatePicker` / `TimePicker` | `(State<String>)` | diálogos nativos; guarda `yyyy-MM-dd` / `HH:mm` |
 | `SearchBar` | `(CharSequence, Consumer<String>)` | EditText + debounce 300 ms |
@@ -114,10 +121,10 @@ LazyList(users, user -> Item(Icons.PERSON, user.name(), user.email()))
 
 | Función | Firma | Estado |
 |---|---|---|
-| `Image` | `Image(CharSequence url)` | ✅ assets locales; 🟡 http = placeholder hasta el image-loader |
+| `Image` | `Image(CharSequence url[, ImageFit fit])` | ✅ red (ImageLoader con caché memoria+disco) y assets; fit COVER/CONTAIN/FILL (defecto COVER) |
 | `Icon` | `Icon(int iconRes)` / `(int, double sizeDp)` | ImageView (24dp por defecto) |
 | `Svg` | `Svg(CharSequence asset)` | 🟡 placeholder textual (sin rasterizador aún) |
-| `Video` | `Video(CharSequence url)` | VideoView + MediaController, autoplay al preparar |
+| `Video` | `Video(CharSequence url)` | ✅ reproductor propio (TextureView) en loop, sin controles del sistema; cacheado |
 
 ## 8. Feedback
 
@@ -128,12 +135,13 @@ LazyList(users, user -> Item(Icons.PERSON, user.name(), user.email()))
 | `Feedback.toast(activity, msg)` | imperativo (`colibriui.android.Feedback`) | ✅ Toast nativo |
 | `Feedback.snackbar(activity, msg)` | imperativo | ✅ overlay inferior 3 s |
 | `Feedback.alert(activity, title, msg, onConfirm)` / `info(...)` | imperativo | ✅ AlertDialog |
-| `BottomSheet` / `Dialog` declarativos | — | ⏳ pendiente (hoy usar `alert`) |
+| `BottomSheet` | `BottomSheet(State<Boolean> open, Component...)` | ✅ panel inferior con scrim (sin drag para cerrar aún) |
+| `Dialog` | `Dialog(State<Boolean> open, title, content[, dismissible], actions...)` | ✅ diálogo centrado declarativo; tocar fuera cierra si es dismissible |
 
 ## 9. Modificadores universales ✅
 
 Cualquier `Component` acepta (vía `Component`/`Style`): `.style(Style)`, `.padding(dp|h,v)`,
-`.margin(dp|h,v)`, `.onClick(Runnable)` y, dentro de un `Style`: `font/bold/italic/fg/bg/center/start/end/
+`.margin(dp|h,v)`, `.onClick(Runnable)`, `.longPress(Runnable)`, `.disabled([boolean])` y, dentro de un `Style`: `font/bold/italic/fg/bg/center/start/end/
 align/pad/margin/round/size/width/height/opacity/elevation/border(w,c)`, componibles con `.merge(other)`.
 
 ```java
