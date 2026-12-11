@@ -1,18 +1,15 @@
 # colibriUI
 
-**Framework declarativo en Java para Android, sin Gradle.**
-
-Escribes la UI como un árbol de funciones — `Column(...)`, `Primary(...)`, `Card(...)` —
-sin `findViewById`, sin `setText`, sin constructores `new View(...)` en tu código de
-pantalla. El framework pinta ese árbol con vistas Android reales y lo reconstruye
-solo cuando cambia tu estado. Y todo el ciclo (crear, compilar, instalar, probar)
-lo orquesta una CLI propia con un pipeline directo: `aapt2 → javac → d8 → zipalign → apksigner`.
+Declarative UI framework for Android in **Java only**. No Gradle, no XML layouts,
+no `findViewById` — you describe the UI as a tree of components and the framework
+renders it with real Android views. A built-in CLI creates, builds, installs and
+runs your app with a direct pipeline (`aapt2 → javac → d8 → zipalign → apksigner`).
 
 ```java
 import static colibriui.widgets.UI.*;
 
 return Screen(
-    Header("Mi App"),
+    Header("My App"),
     Center(Column(
         Display(String.valueOf(count.get())),
         Row(
@@ -24,275 +21,105 @@ return Screen(
 );
 ```
 
-> 📖 **Empieza por la [guía de uso](docs/guia.md)**: instalación, primera app paso a
-> paso, conceptos, layouts, widgets, navegación, ciclo de vida, tema, CLI, firma y
-> troubleshooting. Diseño interno en [`docs/diseno.md`](docs/diseno.md), catálogo en
-> [`docs/widgets.md`](docs/widgets.md), CLI en [`docs/cli.md`](docs/cli.md).
+## Requirements
 
----
-
-## Validado con apps reales en un móvil real
-
-El framework no se probó solo compilando: se validó construyendo apps completas y
-usándolas en un Xiaomi real (USB debugging). Estas son las mediciones que destaparon
-—y verificaron— los arreglos más importantes de la 0.1.0:
-
-### Pulse — app de estrés (14 pantallas)
-
-Live, cámara con detección de rostros, editor de vídeo, mapa con brújula,
-dashboard con gráficos, chat por WebSocket, ajustes con persistencia…
-
-- **Barrido final: 12/12 pantallas arrancan y responden** (Splash→Inicio,
-  Onboarding, Cámara, Live, Mapa, Perfil, Editor, Preview, Publish, Chat,
-  Dashboard, Settings), proceso vivo en todas, **cero crashes** en logcat.
-- La cámara destapó el problema clásico de Camera2: preview girado y estirado.
-  Corregido con transform por sensor−pantalla (`setPolyToPoly`): imagen derecha,
-  sin deformar, y el marco de detección de caras cae sobre el rostro.
-- El vídeo destapó dos bugs del reproductor: la barra del sistema se anclaba mal
-  en listas (tapaba el pie de los posts) y cada loop dejaba un **hueco negro de
-  ~2 s** (medido frame a frame: de 2 frames negros por ciclo a **0 en 12 s** con
-  el reproductor propio sobre `TextureView`).
-- El feed destapó que el ticker de una pestaña reconstruía la pantalla visible
-  cada 2,5 s (medido en logcat: superficie destruida/recreada en metrónomo de
-  2,52 s). Corregido con guardas de repintado por pestaña/pantalla y ciclo de
-  vida `onShown/onHidden/onUnmount`.
-
-### Clon básico de X
-
-Timeline con like/repost persistentes, detalle con respuestas, componer con
-contador, búsqueda con filtro en vivo, avisos, mensajes con chat y respuesta
-simulada, perfil propio. Compiló a la primera y se verificó interactuando con él:
-publicar, likear, chatear (con auto-respuestas) y navegar entre pestañas sin
-perder estado.
-
-Destapó, entre otros:
-
-- La lista virtualizada quedaba clavada en su altura estimada inicial
-  (**672 px frente a 3141 px reales**, medido en logcat) dejando medio Inicio
-  en negro: `requestLayout()` durante `onLayout` se perdía; ahora se difiere.
-- Las pantallas sin `Header` quedaban pisadas por el reloj de la status bar →
-  inset superior único en el host.
-- `Image` salía con bandas vacías → crop por defecto.
-- Una `Row` no podía alinear arriba → `Style.start()` ahora aplica al eje
-  cruzado de los contenedores.
-
-### Plantillas de la CLI
-
-`create` genera proyectos funcionales desde el primer minuto:
-**counter** (contador con estado), **blank** (vacío), **list** (lista) y
-**calculator** (calculadora completa con historial persistido). Son la forma
-más rápida de ver el framework funcionando sin escribir una línea.
-
-> Las apps de validación (Pulse, clon de X, showcase) **no se incluyen en el
-> repo** por decisión del proyecto; esta sección resume lo que se midió sobre
-> ellas. El código del framework sí está completo y es lo que se prueba abajo.
-
----
-
-## Requisitos
-
-| Pieza | Versión |
-|---|---|
-| JDK | **21+** (records, sealed classes, pattern matching) |
-| Maven | 3.9+ |
-| Android SDK | `platform-tools` (adb) + `build-tools` (aapt2/d8/zipalign/apksigner) + plataforma `android-36` |
-
-El SDK se detecta solo: `ANDROID_HOME` → `ANDROID_SDK_ROOT` → `sdk.dir` en
-`local.properties` → ruta por defecto de tu SO. Si tu `android.jar` vive en
-otro sitio: `-Dandroid.jar=/ruta/android.jar` en cualquier comando Maven.
-
----
+- JDK **21+**
+- Maven 3.9+
+- Android SDK (platform-tools + build-tools + platform android-36)
 
 ## Quickstart
 
 ```bash
-# 1) Compila e instala el framework en tu repo Maven local (~/.m2)
+# 1. Build and install the framework into your local Maven repo (~/.m2)
 mvn clean install
 
-# 2) Crea tu primera app
+# 2. Create your first app (templates: counter · blank · list · calculator)
 java -jar cli/target/colibri-cli.jar create mi_app --org com.example
 cd mi_app
 
-# 3) Diagnóstico del entorno y primera compilación
+# 3. Build and run on a connected phone (USB debugging) or emulator
 java -jar ../cli/target/colibri-cli.jar doctor
-java -jar ../cli/target/colibri-cli.jar build
-# -> app/build/outputs/colibri/app-debug.apk
-
-# 4) Con un móvil (depuración USB) o emulador conectado:
 java -jar ../cli/target/colibri-cli.jar run
 ```
 
-En Windows también tienes `.\colibri.bat` en la raíz del repo (equivale a
-`java -jar cli\target\colibri-cli.jar`). **Sin Gradle:** los proyectos
-generados son carpetas planas con `colibri.yaml`, tus fuentes, el manifest,
-`res/` y los jars del framework en `libs/` (copiados al crear el proyecto;
-si no están, el build los toma de tu `~/.m2`).
+Windows: `.\colibri.bat` works instead of `java -jar ...`.
 
-> Primer `mvn clean install` con internet: descarga dependencias de Maven.
-> Después, todo es local.
+## How it works
 
----
-
-## Tu primera pantalla
-
-Las pantallas son objetos `Screen` (no Activities). El host único
-(`AndroidHost`) mantiene una pila navegable y aplica la safe area
-(status bar arriba, gestos/teclado abajo):
+- **Screens are objects, not Activities.** One `AndroidHost` activity holds a
+  stack; you navigate with `Navigator.push/pop/replace`.
+- **State-driven.** `State.of(0)`, observe it in `onMount`, and the UI rebuilds
+  automatically when it changes.
+- **Lifecycle hooks** on every screen: `onShown()` / `onHidden()` / `onUnmount()`
+  for sensors, timers and media.
+- **Theme by tokens.** Extend `Theme`, override `body()`, `card()`, `header()`…
+  and register it before `super.onCreate`. Dark mode follows the system.
+- **~110 widgets** in `UI.*`: layouts, inputs bound to `State`, cards, charts,
+  virtualized lists, bottom navigation, bottom sheets, skeletons…
+- **Real camera & video**: Camera2 preview (upright, no distortion, face
+  detection), a looping `TextureView` player, room for your own controls.
 
 ```java
 public final class HomeScreen extends Screen {
     private final State<Integer> count = State.of(0);
 
     @Override public void onMount(Runnable rebuild) {
-        count.observe(rebuild);   // al cambiar -> recomposición automática
+        count.observe(rebuild);
     }
 
     @Override public Component build() {
         return Screen(
-            Header("Mi App"),
-            Column(Heading("Contador"), Display(String.valueOf(count.get())))
+            Header("My App"),
+            Column(Heading("Counter"), Display(String.valueOf(count.get())))
         );
     }
 }
 ```
 
-Y navegas con `Navigator.push(...)`, `pop()`, `replace(...)`, `popToRoot()`.
+## Proven on a real phone
 
-Conceptos que explican casi todo el comportamiento (detalle en la guía §4):
+Built and tested on a physical Xiaomi device (not just an emulator):
 
-- **Rebuild total**: al cambiar un `State` observado, `build()` se vuelve a
-  llamar y el árbol se repinta. Las vistas caras (cámara, vídeo, mapas,
-  charts) se cachean por igualdad de nodo y no se recrean: misma sesión.
-- **Solo repinta lo visible**: ni la cima de la pila ni las pestañas en
-  segundo plano reconstruyen la pantalla activa.
-- **Ciclo de vida**: `onMount` (una vez) · `onShown`/`onHidden` (visibilidad:
-  sensores, tickers, medios) · `onUnmount` (salida de la pila).
-- **Pestañas estables**: guarda las instancias de tus pantallas de pestaña
-  en campos; su estado sobrevive a cambios de pestaña y rebuilds.
+- **Pulse** (live-streaming stress-test app): 12/12 screens verified, zero
+  crashes. Found and fixed via real usage: rotated/stretched camera preview,
+  video freezing with black flashes on loop (now 0 black frames in 12 s),
+  a 2.5 s rebuild metronome flickering the feed (now guarded per tab/screen).
+- **X clone**: timeline with working like/repost, compose, search, notifications,
+  chat and profile. Found and fixed: virtualized list stuck at its estimated
+  height (672 px vs 3141 px real), status-bar overlap, image cropping.
+- Fixes were measured with logcat and pixel checks, not guessed.
 
----
+## CLI
 
-## Tema
-
-Tu `AppTheme extends Theme` sobreescribe los tokens que quieras
-(`screen()`, `header()`, `card()`, `body()`, `h1()`, `caption()`, `chip()`…)
-y se registra en `MainActivity.onCreate` **antes** de `super.onCreate(b)`:
-
-```java
-Themes.set(new AppTheme());
-super.onCreate(b);
+```text
+create / init     new project (templates) / initialize current directory
+build [--release] compile the APK (debug key, or your keystore via colibri.yaml)
+run               build + install + launch
+dev               watch, rebuild and relaunch on changes
+doctor            verify JDK, Maven, SDK and adb
+devices · logs · screenshot · config · add · clean
 ```
 
-Si el sistema está en modo noche y no registras tema propio, se aplica
-automáticamente `Theme.dark()`. Paleta en `colibriui.theme.Colors`, helpers en
-`StyleBuilders` y tokens de diseño (`Radius`, `Space`, `Gradients`, `Shadows`)
-en el módulo `theme`.
+## Project structure
 
----
-
-## Qué incluye
-
-- **~110 widgets semánticos** (`UI.*`): layouts (`Column`, `Row`, `Stack`,
-  `Wrap`, `Scroll`, `LazyList` virtualizada, `Grid`), texto, inputs ligados a
-  `State` (campos, slider, switch, segmented, rating, pickers, OTP…),
-  botones, tarjetas premium, gráficos (`BarChart`, `PieChart`, `Sparkline`,
-  `ProgressRing`, `RollingCounter`), mapa estilizado, brújula, waveform y
-  partículas.
-- **33 iconos oficiales de Material** vectoriales (`Glyph.HEART`, `Glyph.BELL`…)
-  que conviven con tus `R.drawable` en cualquier hueco de icono.
-- **Cámara Camera2 real**: preview derecha sin deformar en cualquier
-  orientación, frontal con espejo, flash, captura a fichero y detección de
-  rostros con marco en vivo.
-- **Vídeo propio**: loop sin destellos negros, sin controles del sistema
-  (construye los tuyos), con pausa automática al salir de pantalla y al
-  pasar la app a segundo plano.
-- **Persistencia ligera**: `Store` convierte claves en `State<Boolean/Integer/Double/String/List>`
-  respaldados en `SharedPreferences`.
-- **Red real**: cliente WebSocket puro (RFC 6455) en `core`, sin dependencias.
-- **Feedback**: toasts, snackbars (success/error/info), alertas y confirms.
-- **Accesibilidad**: `contentDescription(...)` en cualquier componente.
-
----
-
-## CLI (`colibri`)
-
-| Comando | Qué hace |
+| Module | Contents |
 |---|---|
-| `create <nombre> [--org] [--template] [--min-sdk]` | Nuevo proyecto (counter · blank · list · calculator) |
-| `init` | Inicializa un proyecto colibriUI en el directorio actual |
-| `build [--release]` | APK con el pipeline directo (sin Gradle) |
-| `run` | Compila, instala y lanza en el dispositivo |
-| `dev` | Hot-restart: vigila cambios y reinstala solo |
-| `devices` / `logs` / `screenshot` | Dispositivos, logcat en vivo, captura PNG |
-| `doctor` | Verifica JDK, Maven, SDK, build-tools y adb |
-| `config` / `add` / `clean` | Ver configuración · añadir dependencia · limpiar artefactos |
+| `core` | `Component` tree, `Style`, `State`, `Color`, `Glyph` icons, WebSocket client |
+| `theme` | `Theme` tokens, `Colors`, dark mode |
+| `widgets` | The `UI.*` widget catalog |
+| `android` | Renderer, host/navigation, camera, video, charts, sensors, `Store`, `Feedback` |
+| `cli` | The `colibri` CLI (scaffolding + build pipeline) |
 
-Firma: con `build.signing` en `colibri.yaml` (keystore + alias + **contraseñas
-por variable de entorno**), `build --release` firma de verdad; sin él, usa la
-clave de depuración generada en `.colibri/` (no válida para publicar).
+The full user guide (in Spanish) is in [`docs/guia.md`](docs/guia.md);
+design notes in [`docs/diseno.md`](docs/diseno.md), widget catalog in
+[`docs/widgets.md`](docs/widgets.md), CLI reference in [`docs/cli.md`](docs/cli.md).
 
----
+## Status
 
-## Usar colibriUI en un proyecto Java existente
+0.1.0 — core complete and verified on a real device. Known pending items:
+finer-grained reconciliation (currently full rebuild), instrumented tests,
+AAB output and Maven Central publishing.
 
-La CLI **no necesita que el proyecto nazca de `create`**, pero el pipeline
-espera la estructura estándar de colibriUI. Para adoptar un proyecto Android
-Java existente (hecho a mano o de Android Studio):
+## License
 
-1. Asegura el layout que el pipeline lee tal cual:
-   `app/src/main/AndroidManifest.xml`, `app/src/main/res/` y fuentes en
-   `app/src/main/java/` (se compilan todos los `.java` recursivamente).
-2. Crea el `colibri.yaml` en la raíz — `colibri init` lo genera (ojo: también
-   siembra una plantilla; en un proyecto vivo conviene crear el yaml a mano o
-   en una carpeta vacía y copiarlo). Sin yaml, `build` se niega a correr.
-3. Deja los jars del framework en `<proyecto>/libs/` **o** instálalos una vez
-   en tu `~/.m2` (`mvn clean install` en el repo del framework): el build
-   busca primero en `libs/` y cae a Maven local.
-4. El classpath es **`android.jar` + jars del framework, nada más**: código
-   Java que solo usa la API de Android compila tal cual; lo que dependa de
-   Gradle (androidx, Material Components, Kotlin) no entra — hay que
-   quitar esas dependencias o implementarlas a mano.
-5. `build --release` y la firma funcionan igual, con tu keystore en el yaml.
-
-Lo que **no** hace la CLI: convertir un proyecto Gradle (ni tocar su
-`build.gradle`), compilar Kotlin, ni generar un AAB (pendiente, ver Estado).
-
----
-
-## Arquitectura del repositorio
-
-| Módulo | Qué contiene | Depende de |
-|---|---|---|
-| `core` | Contrato `Component` (sealed), `Style` inmutable, `State` reactivo, `Color`, `Glyph`, cliente WebSocket | — |
-| `theme` | `Colors`, `StyleBuilders`, `Theme` (tokens sobreescribibles), registro `Themes` con dark automático | core |
-| `widgets` | Catálogo semántico `UI.*` | core, theme |
-| `android` | `AndroidHost` (pila + navegación + insets + lifecycle), `AndroidRenderer` exhaustivo, `Navigator`, `Feedback`, `Store`, `ImageLoader`, `VirtualListView`, vistas custom (cámara, vídeo, mapa, brújula, charts…) | core, theme |
-| `cli` | CLI `colibri` (picocli, fat jar): scaffolding, pipeline sin Gradle, firma, doctor/dev/screenshot | — |
-
-Para trabajar en el propio framework: `mvn clean install` en la raíz
-(Java 21; el módulo `android` compila contra `android.jar` del SDK).
-Trampa conocida: el compilador incremental ECJ de VS Code puede contaminar
-`android/target/classes` — ante comportamientos raros, reconstruye limpio
-ese módulo y recopia su jar a `libs/` de tu app.
-
----
-
-## Estado (0.1.0)
-
-Verificado en dispositivo real (Xiaomi, USB): core completo con renderer
-exhaustivo, navegación por pila y pestañas con ciclo de vida, tema
-sobreescribible, cámara/video/listas/gráficos funcionando, CLI completa con
-firma release por entorno, y 3 apps completas construidas y medidas sobre el
-framework (ver *Validado con apps reales*).
-
-Pendiente, sin humo: reconciliación fina (hoy rebuild total), tests
-instrumentados en dispositivo, soporte **AAB** (requiere bundletool),
-pull-to-refresh real, publicación en Maven Central, y streaming RTMP/WebRTC,
-Google Maps o push reales (hoy: simulados/estilizados a propósito).
-
-Detalle y decisiones en [`docs/diseno.md`](docs/diseno.md) §9; historial en
-[`CHANGELOG.md`](CHANGELOG.md).
-
-## Licencia
-
-MIT — ver [`LICENSE`](LICENSE).
+MIT — see [`LICENSE`](LICENSE).
