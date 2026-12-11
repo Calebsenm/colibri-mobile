@@ -115,7 +115,7 @@ LazyList(users, user -> Item(Icons.PERSON, user.name(), user.email()))
 | `RadioGroup` | `(List<String>, State<String>)` | compuesto: columna de `Radio` sobre el mismo estado |
 | `Dropdown` | `(CharSequence, List<String>[, State<String>])` | Spinner |
 | `DatePicker` / `TimePicker` | `(State<String>)` | diálogos nativos; guarda `yyyy-MM-dd` / `HH:mm` |
-| `SearchBar` | `(CharSequence, Consumer<String>)` | EditText + debounce 300 ms |
+| `SearchBar` | `(CharSequence, Consumer<String>)` | EditText + debounce 300 ms; identidad estable por placeholder (el callback vigente se lee en cada render) |
 
 ## 7. Media ✅/🟡
 

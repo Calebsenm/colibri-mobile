@@ -68,6 +68,14 @@ public abstract class AndroidHost extends Activity {
             // Safe area completa: arriba la status bar (pantallas sin Header
             // ya no quedan pisadas por el reloj) y abajo gestos/teclado.
             v.setPadding(0, topInset(insets), 0, bottomInset(insets));
+            // Seguimiento del teclado: al cerrarse, vaciar el rebuild que se
+            // difirio por eco de tecleo (ver rebuild()).
+            boolean nowImeOpen = imeBottom(insets) > 0;
+            if (imeOpen && !nowImeOpen && rebuildPending) {
+                rebuildPending = false;
+                v.post(() -> rebuild());
+            }
+            imeOpen = nowImeOpen;
             return insets;
         });
         setContentView(root);
@@ -81,17 +89,36 @@ public abstract class AndroidHost extends Activity {
         rebuild();
     }
 
+    private boolean rebuildPending;
+    private boolean imeOpen;
+
     /** Vuelve a construir el arbol y lo reemplaza entero (en el hilo UI). */
     public final void rebuild() {
+        // Eco de tecleo capturado AHORA: si el rebuild nace dentro del commit
+        // del IME (afterTextChanged -> state.set), reconstruir desacoplaria el
+        // campo y Android cerraria el teclado en cada tecla. Se difiere: el
+        // State ya quedo actualizado; al cerrarse el teclado se vacia.
+        boolean echo = renderer.inEcho();
         Runnable doRebuild = () -> {
+            if (echo && root.findFocus() instanceof android.widget.EditText) {
+                rebuildPending = true;
+                return;
+            }
+            rebuildPending = false;
             // Fondo del tema en el contenedor raiz: pantallas sin Screen() no quedan blancas.
             var bg = colibriui.theme.Themes.current().screen().background();
             if (bg != null) root.setBackgroundColor(bg.toArgb());
-            View view = renderer.render(build());
+            // Capturar foco/seleccion ANTES de desmontar; desmontar primero
+            // hace que cachedView no repita el detach en mitad del render.
+            AndroidRenderer.FocusSnapshot snap = AndroidRenderer.captureFocus(root, imeOpen);
             root.removeAllViews();
+            View view = renderer.render(build());
             root.addView(view, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+            // Restauracion POSTEADA (tras el traversal): foco + seleccion +
+            // teclado forzado solo si estaba abierto antes del rebuild.
+            AndroidRenderer.restoreFocusPosted(root, snap);
         };
         if (Looper.myLooper() == Looper.getMainLooper()) {
             doRebuild.run();
@@ -187,6 +214,13 @@ public abstract class AndroidHost extends Activity {
         return insets.getSystemWindowInsetBottom();
     }
 
+    private static int imeBottom(android.view.WindowInsets insets) {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            return Insets30.imeBottom(insets);
+        }
+        return 0; // pre-30 sin tracking: la supresion de eco sigue funcionando
+    }
+
     private static int topInset(android.view.WindowInsets insets) {
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             return Insets30.topInset(insets);
@@ -203,6 +237,9 @@ public abstract class AndroidHost extends Activity {
         }
         static int topInset(android.view.WindowInsets insets) {
             return insets.getInsets(android.view.WindowInsets.Type.statusBars()).top;
+        }
+        static int imeBottom(android.view.WindowInsets insets) {
+            return insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;
         }
     }
 

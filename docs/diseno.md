@@ -122,9 +122,14 @@ framework (`android.R.drawable.*`), porque el módulo `widgets` es Java puro y n
 - Input: `EditText` (con variantes password/número/multilínea), binding bidireccional con guardia
   anti-bucle para `Field(state)`; `CheckBox`/`Switch`/`RadioButton`/`SeekBar`/`Spinner` enlazados a
   `State`; `DatePicker`/`TimePicker` abren los diálogos nativos y guardan ISO/`HH:mm` en el estado;
-  `SearchBar` con debounce de 300 ms.
-- Media: `Image` carga assets locales; URLs http quedan como placeholder hasta el módulo image-loader.
-  `Icon` = `ImageView`. `Svg` = placeholder textual (MVP). `Video` = `VideoView` + `MediaController`.
+  `SearchBar` con debounce de 300 ms e identidad estable por placeholder (el `Consumer` no forma
+  parte de la igualdad del nodo). Teclear no debe reconstruir el árbol dentro del commit del IME:
+  el renderer marca los cambios nacidos en el propio `EditText` como eco y el host difiere ese
+  repintado; en rebuilds legítimos restaura foco/selección (y el teclado, solo si estaba abierto)
+  tras el layout, también en la ruta de pestañas.
+- Media: `Image` carga assets locales y URLs con el `ImageLoader` propio (caché en memoria + disco,
+  `ImageFit`). `Icon` = `ImageView`. `Svg` = placeholder textual (MVP). `Video` = reproductor propio
+  sobre `TextureView` en loop, sin controles del sistema.
 - Feedback declarativo: `Loading` (spinner + mensaje), `ProgressBar`. `PullToRefresh` renderiza el hijo (MVP).
 - `StyleApplier`: padding, fondo/radio/borde (`GradientDrawable`), texto (tamaño en DIP, typeface
   conservando lo no definido, color, gravedad/justificado API 26+), tamaño/margen vía `LayoutParams`,
@@ -216,13 +221,13 @@ y lista de items. Cero `findViewById`, cero `setText`, cero `setOnClickListener`
 | **Reconciliación** | MVP: rebuild total de árbol. Siguiente: SlotTable + diffing por posición. |
 | **Hot reload** | Realista: rebuild + `adb install -r` rápido vía `colibri run`. |
 | **Navegación** | ✅ MVP implementado (`Navigator` + pila en el host + `Tabs`). Falta: transiciones/deep links. |
-| **Imágenes** | Assets locales ✅. Red: pendiente (Coil o loader propio con caché) — hoy placeholder. |
-| **Listas grandes** | `LazyList`/`Grid` hoy sin virtualizar. RecyclerView+DiffUtil requiere androidx (decidir si se adopta). |
+| **Imágenes** | ✅ Loader propio con caché memoria+disco y `ImageFit` (COVER/CONTAIN/FILL). |
+| **Listas grandes** | `LazyList` virtualizada ✅; `Grid` sigue simple (sin virtualizar). |
 | **Material** | Sustituir Card/Toolbar/FAB por Material Components cuando el backend incorpore androidx. |
-| **Accesibilidad** | Mapear `contentDescription`, roles, touch targets 48dp (ya en IconBtn). |
-| **Firma release / AAB** | Pipeline firma con clave debug (`.colibri/debug.keystore`). Release real + AAB: pendiente. |
+| **Accesibilidad** | `contentDescription` ✅ en los widgets; touch targets 48dp (ya en IconBtn). |
+| **Firma release / AAB** | Release firmada vía `build.signing` (keystore + contraseñas por entorno) ✅; salida AAB pendiente. |
 | **Publicación** | Maven Central + instalación de la CLI (`curl | bash`, scoop/brew) cuando haya dominio/CI. |
-| **Edge-to-edge / insets** | ✅ `AndroidHost` aplica el inset inferior de navegación como padding del raíz (API 30+ con clase aislada + fallback pre-30). El status bar superior se integra con el Header. |
+| **Edge-to-edge / insets** | ✅ `AndroidHost` aplica los insets de status bar arriba y navegación/teclado abajo como padding del raíz (API 30+ con clase aislada + fallback pre-30), y sigue la apertura/cierre del IME para vaciar repintados diferidos por eco de tecleo. |
 | **`Expanded` en Row** | Bug cazado por la calculadora de ejemplo y corregido: con alto `MATCH_PARENT` las filas de puros `Expanded` colapsaban a la altura del `Gap` (teclas de 10dp). Ahora `Expanded` en Row usa alto `WRAP_CONTENT`. |
 
 ## Reglas de oro

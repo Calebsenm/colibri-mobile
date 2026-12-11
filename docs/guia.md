@@ -405,6 +405,30 @@ Toggle("Tema oscuro", dark),
 Slider(0, 100, volume)
 ```
 
+### Teclado, foco y `SearchBar`
+
+Puedes observar en `onMount` el mismo `State` que enlaza un campo sin romper
+la escritura: el framework marca como **eco** los cambios que nacen dentro del
+propio `EditText` y difiere el repintado derivado de esa pulsación. El `State`
+se actualiza al instante (guardar y validar leen el valor tecleado correcto),
+pero el árbol no se reconstruye en mitad del commit del IME —si lo hiciera,
+Android desconectaría el campo y cerraría el teclado en cada tecla—. El
+repintado pendiente se aplica al cerrarse el teclado o en el siguiente cambio
+que no sea tecleo; en la práctica esto solo afecta a contadores/errores en
+vivo derivados exclusivamente del campo que estás escribiendo.
+
+En rebuilds legítimos con el teclado abierto (otro estado, cambio de pestaña)
+el host captura foco y selección antes de desmontar y los restaura tras el
+layout; el teclado solo se reabre si estaba abierto. Las pestañas usan las
+mismas reglas.
+
+`SearchBar(placeholder, onQuery)`: la identidad del nodo es solo el
+placeholder (el `Consumer` queda fuera de la igualdad, porque los lambdas se
+recrean en cada `build()`), así la vista no se recrea al teclear y el callback
+invocado tras el debounce es siempre el vigente. Evita dos `SearchBar` con el
+mismo placeholder y callbacks distintos: usa placeholders distintos o un
+`Field` enlazado a `State`.
+
 ### Botones
 
 `Primary` (relleno), `Danger`, `Success`, `Ghost` (texto transparente),

@@ -93,6 +93,17 @@ class NodesTest {
     }
 
     @Test
+    void searchBarEqualityIgnoresCallback() {
+        // Clave estable de caché: el Consumer se recrea en cada build y no
+        // debe cambiar la identidad del nodo (si no, la vista se recrea y
+        // se pierde foco/texto al teclear).
+        var a = new colibriui.core.nodes.input.SearchBarNode("Buscar", q -> { });
+        var b = new colibriui.core.nodes.input.SearchBarNode("Buscar", q -> { });
+        assertEquals(a, b);
+        assertEquals(a.hashCode(), b.hashCode());
+    }
+
+    @Test
     void scrollHorizontalRequiresChild() {
         assertThrows(NullPointerException.class, () -> new ScrollHorizontalNode(null));
     }

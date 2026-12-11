@@ -50,6 +50,13 @@ Windows: `.\colibri.bat` works instead of `java -jar ...`.
   stack; you navigate with `Navigator.push/pop/replace`.
 - **State-driven.** `State.of(0)`, observe it in `onMount`, and the UI rebuilds
   automatically when it changes.
+- **Typing-safe text fields.** Writes that originate inside an `EditText` are
+  treated as input echoes: the `State` updates immediately, but the repaint
+  derived from that same keystroke is deferred until the keyboard closes (or
+  the next non-typing change), so Android never tears down the IME connection
+  mid-keystroke. Legitimate rebuilds while the keyboard is open capture focus
+  and selection first and restore them after layout — reopening the keyboard
+  only if it was open, and with the same rules inside tabs.
 - **Lifecycle hooks** on every screen: `onShown()` / `onHidden()` / `onUnmount()`
   for sensors, timers and media.
 - **Theme by tokens.** Extend `Theme`, override `body()`, `card()`, `header()`…
@@ -87,6 +94,10 @@ Built and tested on a physical Xiaomi device (not just an emulator):
 - **X clone**: timeline with working like/repost, compose, search, notifications,
   chat and profile. Found and fixed: virtualized list stuck at its estimated
   height (672 px vs 3141 px real), status-bar overlap, image cropping.
+- **Text entry stress**: typing in bound fields (amounts, descriptions with
+  accents, OTP boxes, search bars) keeps focus, cursor and keyboard steady;
+  the root cause was a synchronous rebuild inside the IME commit detaching
+  the focused `EditText`, which Android treats as end-of-session.
 - Fixes were measured with logcat and pixel checks, not guessed.
 
 ## CLI

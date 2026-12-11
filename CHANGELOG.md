@@ -2,6 +2,22 @@
 
 Todas las novedades notables de colibriUI se documentan aquí.
 
+## Sin publicar
+
+### Correcciones
+- **Teclado/foco al teclear**: los cambios que nacen dentro de un `EditText`
+  (campos enlazados a `State`, OTP y el callback de `SearchBar`) se tratan como
+  eco: el `State` se actualiza al instante, pero el repintado se difiere para
+  que Android no cierre el teclado en cada tecla. Los rebuilds legítimos con
+  el teclado abierto capturan foco/selección y los restauran tras el layout
+  (`SHOW_FORCED` solo si el teclado estaba abierto), también dentro de pestañas.
+- **`SearchBar` estable entre rebuilds**: su igualdad excluye el `Consumer`
+  (se recrea en cada `build()`), así que la vista conserva foco y texto y el
+  debounce invoca siempre el callback vigente.
+- `cachedView` ya no roba una vista reclamada en el mismo pase de render;
+  `bindText` preserva la selección ante valores externos y el observer del OTP
+  no avanza el foco durante sincronizaciones programáticas.
+
 ## 0.1.0
 
 Primer release. Framework declarativo en Java para Android, sin Gradle.

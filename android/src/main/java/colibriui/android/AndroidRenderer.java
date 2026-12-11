@@ -201,6 +201,7 @@ public final class AndroidRenderer {
     private Runnable activeTabsShow;
     private colibriui.core.State<Integer> activeTabSelected;
     private int activeTabsCount;
+    private boolean tabShowPending;
     private int lastShownTab = -1;
     private Screen lastShownTabScreen;
     private final Runnable tabSelectedDelegate = () -> runTabsShow();
@@ -226,11 +227,94 @@ public final class AndroidRenderer {
         }
     }
 
+    /** Callbacks vigentes de SearchBar por placeholder (el de la vista cacheada lee de aquí). */
+    private final java.util.Map<String, java.util.function.Consumer<String>> searchLatest =
+        new java.util.HashMap<>();
+
+    // --- eco de tecleo: cuando un EditText escribe su propio State, el
+    // rebuild resultante NO debe destruir el arbol (mata foco/IME en cada
+    // tecla). El host consulta inEcho() y difiere ese rebuild. ---
+    private int echoDepth;
+    void beginEcho() { echoDepth++; }
+    void endEcho() { echoDepth--; }
+    boolean inEcho() { return echoDepth > 0; }
+
+    /** Snapshot de foco para restaurarlo tras un rebuild (host y pestañas). */
+    static final class FocusSnapshot {
+        final View view;
+        final int selStart;
+        final int selEnd;
+        final boolean imeOpen;
+        FocusSnapshot(View view, int selStart, int selEnd, boolean imeOpen) {
+            this.view = view; this.selStart = selStart; this.selEnd = selEnd; this.imeOpen = imeOpen;
+        }
+    }
+
+    static FocusSnapshot captureFocus(ViewGroup root, boolean imeOpen) {
+        View f = root.findFocus();
+        if (f == null) return null;
+        int s = -1, e = -1;
+        if (f instanceof android.widget.EditText et) {
+            s = et.getSelectionStart();
+            e = et.getSelectionEnd();
+        }
+        return new FocusSnapshot(f, s, e, imeOpen);
+    }
+
+    /** ¿Está visible el teclado ahora mismo? (API 30+; sin tracking en <30). */
+    static boolean imeVisible(View any) {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsets wi = any.getRootWindowInsets();
+            return wi != null && wi.getInsets(android.view.WindowInsets.Type.ime()).bottom > 0;
+        }
+        return true;
+    }
+
+    /**
+     * Restaura foco/selección/teclado DESPUÉS del traversal (post): el show
+     * sincrono tras addView se pierde porque la InputConnection aun no
+     * existe. Si ya hay otro foco (p. ej. avance OTP), no se roba.
+     */
+    static void restoreFocusPosted(ViewGroup root, FocusSnapshot snap) {
+        if (snap == null || snap.view == null) return;
+        snap.view.post(() -> {
+            if (!snap.view.isAttachedToWindow()) return;
+            if (root.findFocus() != null) return;
+            if (!snap.view.requestFocus()) return;
+            if (snap.view instanceof android.widget.EditText et) {
+                int len = et.getText().length();
+                int s = Math.max(0, Math.min(snap.selStart, len));
+                int e = Math.max(s, Math.min(snap.selEnd, len));
+                et.setSelection(s, e);
+                if (snap.imeOpen) showImeForced(snap.view, false);
+            }
+        });
+    }
+
+    private static void showImeForced(View v, boolean retry) {
+        android.view.inputmethod.InputMethodManager imm =
+            (android.view.inputmethod.InputMethodManager)
+                v.getContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+        if (imm == null) return;
+        if (android.os.Build.VERSION.SDK_INT >= 26) imm.restartInput(v);
+        boolean shown = imm.showSoftInput(v,
+            android.view.inputmethod.InputMethodManager.SHOW_FORCED);
+        if (!retry && (!shown || !imm.isActive(v))) {
+            v.postDelayed(() -> showImeForced(v, true), 80);
+        }
+    }
+
     private View cachedView(Component node, java.util.function.Supplier<View> factory) {
         synchronized (viewCache) {
             View existing = viewCache.get(node);
             if (existing != null) {
-                if (existing.getParent() instanceof ViewGroup parent) parent.removeView(existing);
+                ViewGroup parent = existing.getParent() instanceof ViewGroup p ? p : null;
+                if (parent != null && !existing.isAttachedToWindow()) {
+                    // Ya reclamada en ESTE pase de render (padre nuevo aun sin
+                    // acoplar a la ventana): no robarla, crear otra sin cachear.
+                    return factory.get();
+                }
+                if (parent != null) parent.removeView(existing);
                 return existing;
             }
             View created = factory.get();
@@ -778,38 +862,41 @@ public final class AndroidRenderer {
             }
 
             // ============ INPUT ============
-            case FieldNode(String placeholder, State<String> state) -> {
+            // Campos cacheados: la misma instancia entre rebuilds conserva
+            // foco, cursor y teclado (sin esto, cada tecla recreaba el
+            // EditText y el teclado se cerraba a la primera letra).
+            case FieldNode(String placeholder, State<String> state) -> cachedView(c, () -> {
                 EditText e = new EditText(ctx);
                 e.setHint(placeholder);
                 polishField(e);
                 bindText(e, state);
-                yield e;
-            }
-            case PasswordNode(String placeholder, State<String> state) -> {
+                return e;
+            });
+            case PasswordNode(String placeholder, State<String> state) -> cachedView(c, () -> {
                 EditText e = new EditText(ctx);
                 e.setHint(placeholder);
                 e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
                 polishField(e);
                 bindText(e, state);
-                yield e;
-            }
-            case FieldNumberNode(String placeholder, State<String> state) -> {
+                return e;
+            });
+            case FieldNumberNode(String placeholder, State<String> state) -> cachedView(c, () -> {
                 EditText e = new EditText(ctx);
                 e.setHint(placeholder);
                 e.setInputType(InputType.TYPE_CLASS_NUMBER);
                 polishField(e);
                 bindText(e, state);
-                yield e;
-            }
-            case TextAreaNode(String placeholder, State<String> state) -> {
+                return e;
+            });
+            case TextAreaNode(String placeholder, State<String> state) -> cachedView(c, () -> {
                 EditText e = new EditText(ctx);
                 e.setHint(placeholder);
                 e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
                 e.setMinLines(3);
                 e.setGravity(Gravity.TOP | Gravity.START);
                 bindText(e, state);
-                yield e;
-            }
+                return e;
+            });
             case CheckNode(String label, State<Boolean> state) -> {
                 CheckBox cb = new CheckBox(ctx);
                 cb.setText(label);
@@ -913,6 +1000,8 @@ public final class AndroidRenderer {
                 yield b;
             }
             case SearchBarNode(String placeholder, java.util.function.Consumer<String> onQuery) -> {
+                searchLatest.put(placeholder, onQuery);
+                yield cachedView(c, () -> {
                 EditText e = new EditText(ctx);
                 e.setHint(placeholder);
                 e.setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_search, 0, 0, 0);
@@ -926,11 +1015,18 @@ public final class AndroidRenderer {
                     @Override public void afterTextChanged(Editable s) {
                         if (pending[0] != null) handler.removeCallbacks(pending[0]);
                         String query = s.toString();
-                        pending[0] = () -> onQuery.accept(query);
+                        pending[0] = () -> {
+                            java.util.function.Consumer<String> cur = searchLatest.get(placeholder);
+                            if (cur != null) {
+                                beginEcho();
+                                try { cur.accept(query); } finally { endEcho(); }
+                            }
+                        };
                         handler.postDelayed(pending[0], 300);
                     }
                 });
-                yield e;
+                return e;
+                });
             }
 
             // ============ MEDIA ============
@@ -1219,7 +1315,7 @@ public final class AndroidRenderer {
                 paint.run();
                 yield f;
             }
-            case FieldIconNode(int iconRes, String placeholder, State<String> state) -> {
+            case FieldIconNode(int iconRes, String placeholder, State<String> state) -> cachedView(c, () -> {
                 EditText e = new EditText(ctx);
                 e.setHint(placeholder);
                 try {
@@ -1233,9 +1329,10 @@ public final class AndroidRenderer {
                 } catch (Exception ignored) { }
                 polishField(e);
                 bindText(e, state);
-                yield e;
-            }
-            case FieldOTPNode(int length, State<String> state) -> renderFieldOTP(length, state);
+                return e;
+            });
+            case FieldOTPNode(int length, State<String> state) ->
+                cachedView(c, () -> renderFieldOTP(length, state));
             case IconInCircleNode(int iconRes, Color color, double sizeDp, Glyph glyph) -> {
                 Color baseColor = color != null ? color : Colors.INDIGO;
                 if (isDarkTheme()) baseColor = lighten(baseColor, 0.35);
@@ -1492,6 +1589,19 @@ public final class AndroidRenderer {
         }
 
         Runnable showTab = () -> {
+            // Eco de tecleo dentro de una pestaña: no reconstruir en mitad del
+            // commit IME (mataria foco/teclado); diferir coalescido una vez.
+            if (inEcho() && content.findFocus() instanceof android.widget.EditText) {
+                if (!tabShowPending) {
+                    tabShowPending = true;
+                    content.post(() -> {
+                        tabShowPending = false;
+                        Runnable cur = activeTabsShow;
+                        if (cur != null) cur.run();
+                    });
+                }
+                return;
+            }
             int idx = selected.get() == null ? 0 : Math.max(0, Math.min(tabs.size() - 1, selected.get()));
             // Ciclo de vida de visibilidad entre pestanas (solo al cambiar).
             if (idx != lastShownTab) {
@@ -1516,11 +1626,13 @@ public final class AndroidRenderer {
                     ? pillBackground(withAlpha(Colors.INDIGO, 31)) // INDIGO al 12%
                     : pillBackground(android.graphics.Color.TRANSPARENT));
             }
+            FocusSnapshot tabSnap = captureFocus(content, imeVisible(content));
             content.removeAllViews();
             View v = render(screens.get(idx).build());
             v.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             content.addView(v);
+            restoreFocusPosted(content, tabSnap);
         };
         // onMount UNA sola vez por instancia de pestana; su callback delega
         // en el showTab vigente y solo repinta si esa pestana es la visible:
@@ -2046,6 +2158,7 @@ public final class AndroidRenderer {
         LinearLayout row = horizontal();
         row.setGravity(Gravity.CENTER_VERTICAL);
         List<EditText> boxes = new ArrayList<>();
+        boolean[] otpSyncing = {false};
         String initial = state.get() == null ? "" : state.get();
         for (int i = 0; i < length; i++) {
             EditText box = new EditText(ctx);
@@ -2067,8 +2180,12 @@ public final class AndroidRenderer {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
                 @Override public void afterTextChanged(Editable s) {
+                    if (otpSyncing[0]) return;
                     String joined = joinOtp(boxes);
-                    if (!Objects.equals(state.get(), joined)) state.set(joined);
+                    if (!Objects.equals(state.get(), joined)) {
+                        beginEcho();
+                        try { state.set(joined); } finally { endEcho(); }
+                    }
                     if (!s.toString().isEmpty() && index + 1 < boxes.size()) {
                         boxes.get(index + 1).requestFocus();
                     }
@@ -2089,9 +2206,14 @@ public final class AndroidRenderer {
         state.observe(() -> {
             String value = state.get() == null ? "" : state.get();
             if (!value.equals(joinOtp(boxes))) {
-                for (int i = 0; i < boxes.size(); i++) {
-                    String digit = i < value.length() ? String.valueOf(value.charAt(i)) : "";
-                    if (!boxes.get(i).getText().toString().equals(digit)) boxes.get(i).setText(digit);
+                otpSyncing[0] = true;
+                try {
+                    for (int i = 0; i < boxes.size(); i++) {
+                        String digit = i < value.length() ? String.valueOf(value.charAt(i)) : "";
+                        if (!boxes.get(i).getText().toString().equals(digit)) boxes.get(i).setText(digit);
+                    }
+                } finally {
+                    otpSyncing[0] = false;
                 }
             }
         });
@@ -2115,15 +2237,22 @@ public final class AndroidRenderer {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
             @Override public void afterTextChanged(Editable s) {
-                if (!updating[0] && !Objects.equals(state.get(), s.toString())) state.set(s.toString());
+                if (!updating[0] && !Objects.equals(state.get(), s.toString())) {
+                    beginEcho();
+                    try { state.set(s.toString()); } finally { endEcho(); }
+                }
             }
         });
         state.observe(() -> {
             String v = state.get() == null ? "" : state.get();
             if (!Objects.equals(e.getText().toString(), v)) {
+                int selStart = e.getSelectionStart();
+                int selEnd = e.getSelectionEnd();
                 updating[0] = true;
                 e.setText(v);
-                e.setSelection(e.getText().length());
+                int len = e.getText().length();
+                e.setSelection(Math.max(0, Math.min(selStart, len)),
+                               Math.max(Math.max(0, Math.min(selStart, len)), Math.min(selEnd, len)));
                 updating[0] = false;
             }
         });
