@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Wrapper de la CLI de colibriUI (requiere haber hecho `mvn install` en este repo).
+exec java -jar "$(dirname "$0")/cli/target/colibri-cli.jar" "$@"

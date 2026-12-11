@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>colibriui</groupId>
+        <artifactId>colibriui-parent</artifactId>
+        <version>0.1.0</version>
+    </parent>
+    <artifactId>android</artifactId>
+    <name>colibriUI Android</name>
+    <description>Backend de renderizado Android: switch exhaustivo Component -&gt; View, host con recomposicion y navegacion.</description>
+
+    <properties>
+        <!-- Ruta por defecto (Windows). Puedes sobreescribir: mvn -Dandroid.jar=C:/.../android.jar -->
+        <android.jar.path>${env.LOCALAPPDATA}/Android/Sdk/platforms/android-36/android.jar</android.jar.path>
+    </properties>
+
+    <profiles>
+        <profile>
+            <id>android-home</id>
+            <activation>
+                <file>
+                    <exists>${env.ANDROID_HOME}/platforms/android-36/android.jar</exists>
+                </file>
+            </activation>
+            <properties>
+                <android.jar.path>${env.ANDROID_HOME}/platforms/android-36/android.jar</android.jar.path>
+            </properties>
+        </profile>
+        <profile>
+            <id>android-sdk-root</id>
+            <activation>
+                <file>
+                    <exists>${env.ANDROID_SDK_ROOT}/platforms/android-36/android.jar</exists>
+                </file>
+            </activation>
+            <properties>
+                <android.jar.path>${env.ANDROID_SDK_ROOT}/platforms/android-36/android.jar</android.jar.path>
+            </properties>
+        </profile>
+    </profiles>
+
+    <dependencies>
+        <dependency>
+            <groupId>colibriui</groupId>
+            <artifactId>core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>colibriui</groupId>
+            <artifactId>theme</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.google.android</groupId>
+            <artifactId>android</artifactId>
+            <version>36</version>
+            <scope>system</scope>
+            <systemPath>${android.jar.path}</systemPath>
+        </dependency>
+    </dependencies>
+</project>

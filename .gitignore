@@ -1,0 +1,26 @@
+# Maven
+target/
+**/target/
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+
+# Android / colibriUI
+local.properties
+.colibri/
+**/build/
+*.apk
+*.aab
+*.idsig
+
+# Ejemplos locales: no versionados (decisión del proyecto)
+examples/
+
+# Jars del framework en proyectos locales (se copian desde ~/.m2)
+**/libs/*.jar
+
+# SO
+Thumbs.db
+.DS_Store
